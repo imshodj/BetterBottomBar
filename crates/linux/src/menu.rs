@@ -24,6 +24,8 @@ pub enum Do {
     /// Ends the app's processes at once; what was not saved is lost.
     Kill(String),
     Pin(String),
+    /// Asks which apps are pinned, out of all that are installed.
+    PickApps,
     Unpin(String),
     PlayPause,
     Next,

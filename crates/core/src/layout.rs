@@ -35,6 +35,15 @@ pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
     }
 }
 
+/// Which `n` of them are shown, by how much each matters (0 the most), in the order they have anyway.
+pub fn keep(matters: &[u8], n: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..matters.len()).collect();
+    v.sort_by_key(|i| matters[*i]);
+    v.truncate(n);
+    v.sort();
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,6 +61,15 @@ mod tests {
             assert!(even(&p) && p.len() == items.len(), "{p:?}");
             assert!((p[0].x - (1920.0 - last.x - last.w)).abs() <= 1.0, "{p:?}");
         }
+    }
+    #[test]
+    fn closed_apps_give_way_to_open_ones() {
+        // Pins 0 to 3, of which 1 is open; then two more that were opened, the last one in use.
+        let m = [2, 1, 2, 2, 1, 0];
+        assert_eq!(keep(&m, 9), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(keep(&m, 4), [0, 1, 4, 5]);
+        assert_eq!(keep(&m, 1), [5]);
+        assert!(keep(&m, 0).is_empty());
     }
     #[test]
     fn overflow_keeps_room_for_more() {

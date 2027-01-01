@@ -57,6 +57,10 @@ impl Preview {
 pub struct Keys;
 impl Dispatch2<wl_keyboard::WlKeyboard, App> for Keys {
     fn event(&self, app: &mut App, _: &wl_keyboard::WlKeyboard, e: wl_keyboard::Event, _: &Connection, _: &QueueHandle<App>) {
+        // A panel holds the keyboard while it is open: Escape folds it.
+        if matches!(e, wl_keyboard::Event::Key { key: 1, state: wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed), .. }) {
+            app.panel_fold();
+        }
         if let wl_keyboard::Event::Modifiers { mods_depressed, .. } = e {
             let shift = mods_depressed & 1 != 0;
             if shift != app.shift {
@@ -75,7 +79,7 @@ impl Dispatch2<wl_keyboard::WlKeyboard, App> for Keys {
 impl App {
     /// The app under the pointer and where its icon is, if it has windows.
     fn preview_wanted(&self) -> Option<(usize, String, Rect)> {
-        if !self.shift || self.menu.is_some() || self.scaling.is_some_and(|s| s.moved) {
+        if !self.shift || self.menu.is_some() || self.panel.is_some() || self.scaling.is_some_and(|s| s.moved) {
             return None;
         }
         self.preview_over()

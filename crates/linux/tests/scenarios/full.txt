@@ -1,0 +1,5 @@
+sleep 1000
+run kcalc >/dev/null 2>&1 &
+run kwrite >/dev/null 2>&1 &
+sleep 3500
+shot open

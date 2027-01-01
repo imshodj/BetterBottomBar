@@ -4,7 +4,7 @@ use crate::desk;
 use crate::sources::Msg;
 use crate::theme::Part;
 use bbb_plugins::market::{self, Offer};
-use bbb_plugins::{Battery, Choice, Host, Kind, Library, Output, Power, Running, Setting, Shown};
+use bbb_plugins::{Battery, Choice, Host, Kind, Library, Output, Panel, Power, Running, Setting, Shown};
 use serde_json::Value;
 use smithay_client_toolkit::reexports::calloop::channel::Sender;
 use std::collections::{BTreeMap, HashMap};
@@ -26,6 +26,13 @@ pub enum Note {
     Logo(String),
     /// A colour chosen for a part of the custom theme.
     Colour(Part, String),
+    /// A plugin's panel: its number, whether it is to open, and what is on it.
+    Panel(String, i64, bool, Option<Panel>),
+    Picture(String, String, tiny_skia::Pixmap),
+    /// Apps to put on the bar, and to take off it.
+    Pins(Vec<String>, Vec<String>),
+    /// Apps were installed or removed.
+    Apps,
     /// Files of plugins changed.
     Changed,
 }
@@ -65,6 +72,35 @@ pub fn pick_colour(tx: Sender<Msg>, part: Part, now: String) {
         if let Some(c) = dialog(&["--title", part.name(), "--getcolor", "--default", &now]) {
             let _ = tx.send(Msg::Plugin(Note::Colour(part, c)));
         }
+    });
+}
+fn choose(title: &str, text: &str, options: &[Choice], many: bool) -> Option<Vec<String>> {
+    let (from, title) = (plain(title), plain(text));
+    // Numbers for names: what a plugin calls its choices never reaches the dialog's own options.
+    let labels: Vec<(String, String)> = options.iter().enumerate().map(|(n, o)| (n.to_string(), plain(&o.label))).collect();
+    let mut a = vec!["--title", from.as_str(), "--geometry", "560x640"];
+    if many {
+        a.extend(["--separate-output", "--checklist", title.as_str(), "--"]);
+    } else {
+        a.extend(["--menu", title.as_str(), "--"]);
+    }
+    for ((n, l), o) in labels.iter().zip(options) {
+        a.extend([n.as_str(), l.as_str()]);
+        if many {
+            a.push(if o.on { "on" } else { "off" });
+        }
+    }
+    let out = dialog(&a)?;
+    Some(out.lines().filter_map(|l| options.get(l.trim().parse::<usize>().ok()?)).map(|o| o.id.clone()).collect())
+}
+
+/// Which apps are pinned, out of all there are; those that are now are marked. The answer comes back as `Note::Pins`.
+pub fn pick_apps(tx: Sender<Msg>, all: Vec<Choice>) {
+    std::thread::spawn(move || {
+        let Some(got) = choose("Apps on the bar", "Tick the apps to keep on the bar. Others are there while they are open.", &all, true) else { return };
+        let (on, off): (Vec<_>, Vec<_>) = all.into_iter().filter(|c| c.on != got.contains(&c.id)).partition(|c| !c.on);
+        let ids = |v: Vec<Choice>| v.into_iter().map(|c| c.id).collect();
+        let _ = tx.send(Msg::Plugin(Note::Pins(ids(on), ids(off))));
     });
 }
 pub fn sorry(text: String) {
@@ -158,29 +194,23 @@ impl Host for Desk {
         ask(&format!("{from} (plugin)"), title, value, secret)
     }
     fn pick(&self, from: &str, title: &str, options: &[Choice], many: bool) -> Option<Vec<String>> {
-        let (from, title) = (plain(&format!("{from} (plugin)")), plain(title));
-        // Numbers for names: what a plugin calls its choices never reaches the dialog's own options.
-        let labels: Vec<(String, String)> = options.iter().enumerate().map(|(n, o)| (n.to_string(), plain(&o.label))).collect();
-        let mut a = vec!["--title", from.as_str(), "--geometry", "560x640"];
-        if many {
-            a.extend(["--separate-output", "--checklist", title.as_str(), "--"]);
-        } else {
-            a.extend(["--menu", title.as_str(), "--"]);
-        }
-        for ((n, l), o) in labels.iter().zip(options) {
-            a.extend([n.as_str(), l.as_str()]);
-            if many {
-                a.push(if o.on { "on" } else { "off" });
-            }
-        }
-        let out = dialog(&a)?;
-        Some(out.lines().filter_map(|l| options.get(l.trim().parse::<usize>().ok()?)).map(|o| o.id.clone()).collect())
+        choose(&format!("{from} (plugin)"), title, options, many)
     }
     fn setup(&self, id: &str, s: &Setting, now: &Value) -> bool {
         let Some(v) = ask_setting(id, s, now) else { return false };
         let good = v.as_str() != Some("");
         let _ = self.tx.send(Msg::Plugin(Note::Set(id.into(), s.key.clone(), v)));
         good
+    }
+    fn confirm(&self, from: &str, text: &str) -> bool {
+        dialog(&["--title", &plain(&format!("{from} (plugin)")), "--yes-label", "Trust it", "--no-label", "Do not trust", "--warningyesno", &plain(text)]).is_some()
+    }
+    fn panel(&self, id: &str, n: i64, first: bool, p: Option<Panel>) {
+        let _ = self.tx.send(Msg::Plugin(Note::Panel(id.into(), n, first, p)));
+    }
+    fn picture(&self, id: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let _ = self.tx.send(Msg::Plugin(Note::Picture(id.into(), name.into(), crate::panel::decode(bytes)?)));
+        Ok(())
     }
     fn batteries(&self) -> Vec<Battery> {
         batteries()
@@ -390,6 +420,14 @@ impl Plugs {
             r.scroll(part, by);
         }
     }
+    pub fn running(&self, id: &str) -> bool {
+        self.running.contains_key(id)
+    }
+    pub fn panel(&self, id: &str, n: i64, what: &str) {
+        if let Some(r) = self.running.get(id) {
+            r.panel(n, what);
+        }
+    }
     pub fn menu(&self, id: &str, entry: &str) {
         if let Some(r) = self.running.get(id) {
             r.menu(entry);
@@ -488,6 +526,42 @@ impl Plugs {
         desk::run_app(&["xdg-open", &d]);
         Ok(())
     }
+}
+
+/// Wakes the bar when apps are installed or removed, which it is told of once things are quiet again.
+pub fn watch_apps(tx: Sender<Msg>) {
+    let dirs: Vec<_> = desk::data_dirs().iter().map(|d| d.join("applications")).collect();
+    std::thread::Builder::new()
+        .name("apps".into())
+        .spawn(move || {
+            use std::os::unix::ffi::OsStrExt;
+            let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+            if fd < 0 {
+                return;
+            }
+            loop {
+                for d in dirs.iter().cloned().chain(dirs.iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()))) {
+                    if let Ok(c) = std::ffi::CString::new(d.as_os_str().as_bytes()) {
+                        unsafe { libc::inotify_add_watch(fd, c.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO | libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_FROM) };
+                    }
+                }
+                let mut buf = [0u8; 8192];
+                if unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } <= 0 {
+                    return;
+                }
+                // An update of the system writes many.
+                let mut quiet = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+                while unsafe { libc::poll(&mut quiet, 1, 1200) } > 0 {
+                    if unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } <= 0 {
+                        return;
+                    }
+                }
+                if tx.send(Msg::Plugin(Note::Apps)).is_err() {
+                    return;
+                }
+            }
+        })
+        .ok();
 }
 
 /// Wakes the bar when plugins change on disk, while they are being written for example.

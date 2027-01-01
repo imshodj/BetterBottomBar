@@ -12,8 +12,9 @@ struct Seen {
     said: Vec<String>,
     wrong: Vec<String>,
 }
+/// What it was told, whether its user says yes, and the last panel.
 #[derive(Default)]
-struct Book(Mutex<Seen>);
+struct Book(Mutex<Seen>, Mutex<bool>, std::sync::atomic::AtomicI64);
 impl Book {
     fn say(&self, s: String) {
         self.0.lock().unwrap().said.push(s);
@@ -73,6 +74,19 @@ impl Host for Book {
     fn setup(&self, _: &str, s: &Setting, now: &Value) -> bool {
         self.say(format!("setup {} {now}", s.key));
         true
+    }
+    fn confirm(&self, _: &str, t: &str) -> bool {
+        self.say(format!("confirm {t}"));
+        *self.1.lock().unwrap()
+    }
+    fn panel(&self, _: &str, n: i64, first: bool, p: Option<Panel>) {
+        self.2.store(n, std::sync::atomic::Ordering::Relaxed);
+        let p = p.unwrap_or_default();
+        self.say(format!("panel {first} {} {}", p.title, p.cards.iter().map(|c| format!("[{} {} {}]", c.id, c.label, c.clicks)).collect::<Vec<_>>().join(" ")));
+    }
+    fn picture(&self, _: &str, name: &str, b: &[u8]) -> Result<(), String> {
+        self.say(format!("picture {name} {}", b.len()));
+        Ok(())
     }
     fn batteries(&self) -> Vec<Battery> {
         vec![]
@@ -194,6 +208,7 @@ fn mistakes_are_explained() {
         ("let x = ;", "unexpected token"),
         ("const g = async () => { throw new Error('unseen') }; g();", "unseen"),
         ("bar.after(0, () => { Promise.reject('just words') })", "just words"),
+        ("queueMicrotask(() => { throw new Error('in a job') })", "in a job"),
     ] {
         let (b, _r) = run("e", "", json!({}), s);
         b.wrong(why);
@@ -333,4 +348,103 @@ fn a_failure_someone_hears_is_no_problem() {
     b.text("fine");
     std::thread::sleep(Duration::from_millis(100));
     assert!(b.0.lock().unwrap().wrong.is_empty());
+}
+
+#[allow(deprecated)] // ring, as the plugins use
+/// A web server at home with a certificate of its own making, from `openssl`. Gives its port and what it was asked.
+fn at_home(port: u16) -> (u16, Arc<Mutex<Vec<String>>>) {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!("bbb-home-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ssl = |a: &str| assert!(std::process::Command::new("openssl").current_dir(&dir).args(a.split(' ')).output().expect("openssl").status.success(), "openssl {a}");
+    ssl("req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.der -outform DER -days 2 -subj /CN=unifi.local -addext subjectAltName=DNS:unifi.local");
+    ssl("pkcs8 -topk8 -nocrypt -in k.pem -outform DER -out k.der");
+    let (cert, key) = (std::fs::read(dir.join("c.der")).unwrap(), std::fs::read(dir.join("k.der")).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![CertificateDer::from(cert)], PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)))
+        .unwrap();
+    let (config, asked) = (Arc::new(config), Arc::new(Mutex::new(vec![])));
+    let l = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let (port, log) = (l.local_addr().unwrap().port(), asked.clone());
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let mut s = rustls::StreamOwned::new(rustls::ServerConnection::new(config.clone()).unwrap(), s);
+            let mut b = [0; 4096];
+            if let Ok(n @ 1..) = s.read(&mut b) {
+                log.lock().unwrap().push(String::from_utf8_lossy(&b[..n]).into_owned());
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nhome");
+                s.conn.send_close_notify();
+                let _ = s.flush();
+            }
+        }
+    });
+    (port, asked)
+}
+
+const HOME: &str = "[permissions]\nnetwork = [\"setting:url\", \"example.com\"]\n[[settings]]\nkey = \"url\"\nlabel = \"Address\"\ntype = \"url\"\nhttps = true\n";
+
+#[test]
+fn a_certificate_of_its_own_is_trusted_once_and_only_that_one() {
+    let (port, asked) = at_home(0);
+    // Typed without https, even against it: the key still never travels in the clear.
+    let set = json!({ "url": format!("http://127.0.0.1:{port}") });
+    let script = "const go = async () => { try { const r = await bar.fetch(bar.settings.url, { headers: { 'X-API-KEY': 'mine' } }); bar.show([{ text: r.text(), click: go }]); } catch (e) { bar.show([{ text: String(e.code), click: async () => { bar.log(await bar.trust(bar.settings.url)); await go(); } }]); } }; go();";
+    let _ = std::fs::remove_file(data("tls").with_extension("trust"));
+    let (b, r) = run("tls", HOME, set.clone(), script);
+    b.text("certificate");
+    assert!(asked.lock().unwrap().is_empty(), "the key went to someone unknown");
+    // The user says no.
+    r.click("0");
+    b.wait("no", |s| s.said.iter().any(|s| s == "log false"));
+    assert!(asked.lock().unwrap().is_empty());
+    *b.1.lock().unwrap() = true;
+    r.click("0");
+    b.text("home");
+    assert!(asked.lock().unwrap()[0].to_lowercase().contains("x-api-key: mine"));
+    drop(r);
+    // Kept over a restart.
+    let (b, _r) = run("tls", HOME, set.clone(), script);
+    b.text("home");
+    // The same certificate elsewhere, or another here, is not what was trusted.
+    let (other, asked) = at_home(0);
+    let trust = std::fs::read_to_string(data("tls").with_extension("trust")).unwrap().replace(&port.to_string(), &other.to_string());
+    std::fs::write(data("tls").with_extension("trust"), trust).unwrap();
+    let (b, r) = run("tls", HOME, json!({ "url": format!("127.0.0.1:{other}") }), script);
+    b.text("certificate");
+    assert!(asked.lock().unwrap().is_empty());
+    r.click("0");
+    b.wait("told of the change", |s| s.said.iter().any(|s| s.contains("ANOTHER certificate")));
+    let _ = std::fs::remove_file(data("tls").with_extension("trust"));
+}
+
+#[test]
+fn trust_is_only_for_what_the_user_typed() {
+    let (b, _r) = run("tls2", HOME, json!({ "url": "127.0.0.1:1" }), "await bar.trust('https://example.com/');");
+    b.wrong("not allowed to connect to example.com");
+}
+
+#[test]
+fn panels_open_change_and_close() {
+    let script = "const p = bar.panel({ title: 'Cameras', note: null, back: () => bar.log('back'), closed: () => bar.log('gone', p.open), buttons: [{ icon: 'cctv', label: 'B', click: () => bar.log('button') }], cards: [{ id: 'a', label: 'Door', picture: 'a', click: () => p.show({ title: 'Door' }) }, { label: 'x'.repeat(99) }] });";
+    let (b, r) = run("panel", "", json!({}), script);
+    b.wait("open", |s| s.said.iter().any(|s| s.starts_with("panel true Cameras [a Door true]") && s.ends_with("x… false]")));
+    let n = b.2.load(std::sync::atomic::Ordering::Relaxed);
+    for (what, want) in [("button:0", "log button"), ("back", "log back"), ("card:a", "panel false Door"), ("closed", "log gone")] {
+        r.panel(n, what);
+        if what != "closed" {
+            b.wait(want, |s| s.said.iter().any(|s| s.trim() == want));
+        }
+    }
+    // Shown anew without `closed`, so nobody hears of it; what was shown last counts.
+    r.click("nothing");
+    assert!(b.0.lock().unwrap().wrong.is_empty());
+    let (b, _r) = run("panel2", "", json!({}), "bar.panel({ cards: [{ icon: 'no-such-icon' }] });");
+    b.wrong("there is no icon");
+    let (b, _r) = run("panel3", "", json!({}), "bar.panel({ colour: 1 });");
+    b.wrong("not colour");
 }

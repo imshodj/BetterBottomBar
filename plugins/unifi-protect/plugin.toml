@@ -1,0 +1,30 @@
+id = "unifi-protect"
+name = "UniFi Protect"
+version = "1.0.0"
+api = 1
+author = "BetterBottomBar"
+description = "One button for your cameras: a click opens all of them above the bar, another on a camera makes it large. Uses an API key, not your login."
+icon = "cctv"
+
+[permissions]
+network = ["setting:url"]
+open = true
+
+[[settings]]
+key = "url"
+label = "Console address"
+type = "url"
+https = true
+help = "The local address of the console that runs Protect, such as 192.168.1.1. Not unifi.ui.com."
+
+[[settings]]
+key = "key"
+label = "API key"
+type = "secret"
+help = "On the console: Settings, Control Plane, Integrations, Create API Key. It is shown only once."
+
+[[settings]]
+key = "word"
+label = "Show the word Protect"
+type = "switch"
+default = true

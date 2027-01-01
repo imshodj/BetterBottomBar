@@ -29,8 +29,8 @@ Settings live in `~/.config/betterbottombar/config.toml`.
 
 ## Plugins
 
-Right-click the bar, *Bar settings*, *Plugins*. The marketplace has Home Assistant, Discord, Shortcuts, Batteries, Power
-profile and Weather, and whatever the lists under `[plugins] lists` in the config offer. Before one is turned on it says
+Right-click the bar, *Bar settings*, *Plugins*. The marketplace has Home Assistant, UniFi Protect, Discord, Shortcuts, Batteries,
+Power profile and Weather, and whatever the lists under `[plugins] lists` in the config offer. Before one is turned on it says
 what it will be able to do. It sits in a bubble of its own or inside another (its settings, *Place*).
 
 A plugin is a folder with a `plugin.toml` and a `main.js`, in `~/.local/share/betterbottombar/plugins`. It runs in a
@@ -40,6 +40,14 @@ The whole interface is in [GUIDE.md](../plugins/GUIDE.md), also `betterbottombar
 
 *Make one with AI* asks what it should do, makes a folder with that guide in it and opens `claude`, `codex` or `gemini`
 there, whichever is installed. The plugin starts again whenever its files change.
+
+### UniFi Protect
+
+One button; a click unfolds all cameras above the bar, a click on one makes it large, *Open Protect* opens the console in
+the browser. It needs the console's local address and an API key (on the console: *Settings*, *Control Plane*,
+*Integrations*), not a login. The pictures are stills, fetched anew about every two seconds, a large one about every
+second, and only while the panel is open. The first time it asks whether to trust the console's own certificate; the key is
+not sent before that.
 
 Settings of plugins, tokens among them, are kept in `~/.config/betterbottombar/plugins.json`, readable only by you but
 not encrypted.
@@ -79,6 +87,8 @@ screen, 0.7 % of one core while music plays and nothing is touched, 25 MB reside
 - Shift over an app's icon: pictures of its windows; a click goes to one, its cross closes it (the pictures are taken
   when it opens, and only once `--install` has written the `.desktop` file KWin asks for);
 - the start button's logo: right-click it, *Change logo*, for the system's, any installed icon or a picture of yours;
+- *Add or remove apps…* in the bar settings pins any installed app; a new one is known as soon as it is installed;
+- when the bar is full, icons move closer together, then closed pins make room for open apps, and ⋯ lists what there was no room for;
 - right-click menus: an app's windows, its own actions, pin and close (holding Alt: force quit); power on the Start mark; the music on the
   pill; and the bar's settings everywhere: sizes, gaps, shapes, glass, which islands show and in what order, style, colours;
 - islands slide aside on springs when one changes width;
@@ -90,7 +100,7 @@ screen, 0.7 % of one core while music plays and nothing is touched, 25 MB reside
 
 `tests/nested.sh OUTDIR tests/scenarios/NAME.txt` clicks through a scenario in an invisible KWin session with its own
 config, runtime folder and D-Bus, and saves screenshots. `SEED=tests/seed-plugins.sh` adds plugins, with a stand-in for
-Home Assistant. `cargo test -p bbb-plugins` tries the sandbox, a stand-in for Discord and a marketplace list. `BIN=` picks another binary, `W= H= OUTPUTS= SCALE= STYLE=` the setup.
+Home Assistant; `SEED=tests/seed-protect.sh` one for UniFi Protect. `cargo test -p bbb-plugins` tries the sandbox, a stand-in for Discord and a marketplace list. `BIN=` picks another binary, `W= H= OUTPUTS= SCALE= STYLE=` the setup.
 
 ## Not yet
 

@@ -75,6 +75,9 @@ pub struct Setting {
     pub default: Option<Value>,
     #[serde(default)]
     pub options: Vec<String>,
+    /// An address (`url`) that is always talked to over https, whatever the user types before it.
+    #[serde(default)]
+    pub https: bool,
     /// A sentence shown where the value is typed.
     #[serde(default)]
     pub help: String,
@@ -144,6 +147,9 @@ impl Manifest {
             if s.kind == Kind::Choice && s.options.is_empty() {
                 return bad(format!("setting {:?} is a choice without options", s.key));
             }
+            if s.https && s.kind != Kind::Url {
+                return bad(format!("setting {:?} has https but is not of type \"url\"", s.key));
+            }
             if s.default.as_ref().is_some_and(|d| !s.fits(d)) {
                 return bad(format!("the default of setting {:?} does not fit its type", s.key));
             }
@@ -204,6 +210,11 @@ impl Permissions {
             }
         }
         v
+    }
+
+    /// Those addresses only that the user typed.
+    pub fn typed(&self) -> Permissions {
+        Permissions { network: self.network.iter().filter(|n| n.starts_with("setting:")).cloned().collect(), ..Default::default() }
     }
 
     pub fn runs(&self, program: &str) -> bool {

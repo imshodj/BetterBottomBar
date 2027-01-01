@@ -54,7 +54,40 @@ pub struct Entry {
     pub clicks: bool,
 }
 
+/// What opens out of a part: a board of cards with pictures, for a closer look.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Panel {
+    pub title: String,
+    /// Smaller words after the title.
+    pub note: String,
+    /// An arrow before the title, to click.
+    pub back: bool,
+    pub buttons: Vec<Button>,
+    pub cards: Vec<Card>,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Button {
+    pub icon: String,
+    pub label: String,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Card {
+    pub id: String,
+    pub label: String,
+    pub note: String,
+    /// The name of a picture that `bar.picture` fetched or will fetch.
+    pub picture: String,
+    /// Shown while there is no picture.
+    pub icon: String,
+    pub tone: Tone,
+    pub clicks: bool,
+}
+
 const PARTS: usize = 24;
+const CARDS: usize = 30;
 const LINES: usize = 14;
 
 fn cut(s: &mut String, n: usize) {
@@ -63,6 +96,25 @@ fn cut(s: &mut String, n: usize) {
     }
     if s.chars().count() > n {
         *s = s.chars().take(n - 1).collect::<String>() + "…";
+    }
+}
+
+impl Panel {
+    pub fn tidy(&mut self) {
+        cut(&mut self.title, 40);
+        cut(&mut self.note, 80);
+        self.buttons.truncate(3);
+        for b in &mut self.buttons {
+            cut(&mut b.label, 24);
+        }
+        self.cards.truncate(CARDS);
+        for c in &mut self.cards {
+            cut(&mut c.label, 40);
+            cut(&mut c.note, 24);
+        }
+    }
+    pub fn icons(&self) -> impl Iterator<Item = &String> {
+        self.buttons.iter().map(|b| &b.icon).chain(self.cards.iter().map(|c| &c.icon)).filter(|i| !i.is_empty())
     }
 }
 

@@ -5,7 +5,7 @@ A bar of glass bubbles for **KDE Plasma 6 on Wayland**, with plugins, themes and
 ![The bar in four themes and shapes](docs/images/betterbottombar.png)
 
 - apps, music, clock, volume, processor, memory, disks and network, each in a bubble you can resize, move and reshape;
-- plugins with a marketplace: Home Assistant, Discord, Shortcuts, Batteries, Power profile, Weather, or one you write (or have an AI write);
+- plugins with a marketplace: Home Assistant, UniFi Protect cameras, Discord, Shortcuts, Batteries, Power profile, Weather, or one you write (or have an AI write);
 - nine shapes, ready-made themes, your own colours, and a carved frame of gold and walnut;
 - a dock style with magnifying icons, window previews, launch bounce, any monitors you like.
 

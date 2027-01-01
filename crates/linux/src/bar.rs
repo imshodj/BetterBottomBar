@@ -14,6 +14,8 @@ use tiny_skia::Pixmap;
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
 pub const SLOT: f32 = 42.0;
+/// The least an app gets on a bar that is full.
+pub const TIGHT: f32 = 33.0;
 pub const MARGIN: f32 = 8.0;
 /// Room above the strip for icons that grow under the pointer.
 pub const HEADROOM: f32 = 22.0;
@@ -165,7 +167,10 @@ pub struct View<'a> {
     pub cpu: &'a [f32],
     pub track: Option<&'a Track>,
     pub tasks: &'a [Task],
-    pub apps_shown: usize,
+    /// Which of them there is room for.
+    pub apps_shown: &'a [usize],
+    /// How much room each gets.
+    pub slot: f32,
     pub local: i64,
     pub name: &'a str,
     /// The icon of the app that plays, from its `.desktop` file.
@@ -543,16 +548,15 @@ fn decode(path: &str) -> Option<Pixmap> {
 fn apps(f: &mut Flow, v: &View, icons: &mut Icons, k: f32) {
     let c = v.pal;
     f.gap(5.0);
-    let r = f.slot(SLOT);
-    let a = r.center(36.0, 32.0);
+    let r = f.slot(v.slot);
+    let a = r.center(36f32.min(v.slot), 32.0);
     let mut logo = |px: f32| icons.logo(v.cfg.bar.icons.get("start")?, px.round() as u32, c.text, c.accent);
     let draw = logo(ICON * k).map_or(Draw::Mark, |img| Draw::Icon(img, logo(ICON * k * 1.3)));
     f.out.sprites.push(Sprite { key: "start".into(), r: a.center(ICON, ICON), draw, magnify: true });
     f.out.spots.push(Spot { r: a, key: "start".into(), act: Act::Start, radius: 11.0, glow: false });
-    let n = v.tasks.len().min(v.apps_shown);
-    for t in &v.tasks[..n] {
-        let r = f.slot(SLOT);
-        f.out.spots.push(Spot { r: r.center(38.0, 34.0), key: t.id.clone(), act: Act::App(t.id.clone()), radius: 11.0, glow: false });
+    for t in v.apps_shown.iter().filter_map(|n| v.tasks.get(*n)) {
+        let r = f.slot(v.slot);
+        f.out.spots.push(Spot { r: r.center(38f32.min(v.slot), 34.0), key: t.id.clone(), act: Act::App(t.id.clone()), radius: 11.0, glow: false });
         let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON);
         // At the size it sits at, so at rest it is only copied; it grows from a larger one.
         let draw = match icons.get(&t.icon, (ICON * k).round() as u32) {
@@ -583,11 +587,11 @@ fn apps(f: &mut Flow, v: &View, icons: &mut Icons, k: f32) {
             });
         }
     }
-    if n < v.tasks.len() {
-        let r = f.slot(SLOT);
-        let alert = v.tasks[n..].iter().any(|t| t.alert);
+    if v.apps_shown.len() < v.tasks.len() {
+        let r = f.slot(v.slot);
+        let alert = v.tasks.iter().enumerate().any(|(n, t)| t.alert && !v.apps_shown.contains(&n));
         f.out.cmds.push(Cmd::Glyph { g: g::MORE, r, size: 16.0, c: if alert { c.warn } else { c.dim } });
-        f.spot(r.center(36.0, 32.0), "more", Act::More, 11.0);
+        f.spot(r.center(36f32.min(v.slot), 32.0), "more", Act::More, 11.0);
     }
     f.gap(5.0);
 }

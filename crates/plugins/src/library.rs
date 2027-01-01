@@ -131,6 +131,7 @@ impl Library {
             std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         }
         let _ = std::fs::remove_file(self.data(id));
+        let _ = std::fs::remove_file(self.data(id).with_extension("trust"));
         self.states.remove(id);
         self.found.remove(id);
         self.save()

@@ -85,10 +85,33 @@ to read. `bar.menu(lines)` sets lines for the whole plugin, shown below those of
 
 Keep it small: a bar is glanced at. One to four parts, words only where an icon does not do.
 
+## A panel
+
+`bar.panel({...})` unfolds a board of cards out of the part that was clicked. It opens only within ten seconds of a click
+on the plugin, one at a time, and folds when the user clicks elsewhere, on the part again, or presses Escape.
+
+```js
+async function open() {
+  const p = bar.panel({ title: 'Cameras', cards: [{ id: 'door', label: 'Front door', icon: 'cctv', picture: 'door', click: () => bar.log('door') }] });
+  while (p.open) {
+    await bar.picture('door', `${bar.settings.url}/door.jpg`, { headers: { 'X-API-KEY': bar.settings.key } });
+    await new Promise(done => bar.after(2, done));
+  }
+}
+```
+
+It takes `title`, `note` (a few words after it), `back` (a function: shows an arrow), up to 3 `buttons`
+(`{ icon, label, click }`), up to 30 `cards` and `closed` (a function). A card has `id`, `label`, `note`, `picture` (a name),
+`icon` (while there is no picture), `tone` and `click`. One card gets all the room. `p.show({...})` changes the panel,
+`p.close()` folds it, `p.open` tells whether it is still there.
+
+`await bar.picture(name, url, { headers })` fetches a JPEG, PNG or WebP for the cards that name it, with the permissions of
+`bar.fetch`, and gives `{ status, ok }`. Fetch only while the panel is open.
+
 ## Settings
 
-Each `[[settings]]` has `key`, `label`, `type` and perhaps `default`, `help` (a sentence shown where it is typed) and
-`options` (for `choice`). Types: `text`, `secret` (tokens and passwords, never shown again), `url`, `number`, `switch`,
+Each `[[settings]]` has `key`, `label`, `type` and perhaps `default`, `help` (a sentence shown where it is typed),
+`options` (for `choice`) and `https = true` (for a `url` that is only ever reached over https). Types: `text`, `secret` (tokens and passwords, never shown again), `url`, `number`, `switch`,
 `choice`. The user finds them in the plugin's menu.
 
 - `bar.settings` has all of them now, always of the right type. Text, secret and url are `''` until they are set.
@@ -124,6 +147,10 @@ Each needs a line under `[permissions]`, which the user reads before turning the
 `bar.fetch` gives `{ status, ok, headers, text(), json() }`; `text()` and `json()` are not promises. `json:` sends an object
 as JSON, `form:` as a form. It throws only if there was no answer. Redirects are not followed: they come back as 3xx with
 `headers.location`. Answers are cut off at 8 MB.
+
+`await bar.trust(url)` is for devices at home that made their own certificate. A request to one throws an error whose
+`code` is `'certificate'`; `bar.trust` then shows the user the certificate and gives `true` if they trust it. Call it on
+a click. It works for addresses the user typed (`setting:`) only, and only that certificate is accepted there from then on.
 
 These need no permission:
 

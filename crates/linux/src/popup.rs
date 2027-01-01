@@ -409,6 +409,7 @@ impl App {
         let pct = |v: f32| format!("{}%", (v * 100.0).round());
         let mut v = vec![Item::Head("Bar settings".into())];
         v.push(go("Plugins…", Page::Plugins));
+        v.push(row("Add or remove apps…", Do::PickApps));
         let whole = if islands { pct(c.look.scale) } else { format!("{} px", c.dock.tile) };
         v.push(step(if islands { "Whole bar" } else { "Icons" }, whole, Do::Size(None, -0.05), Do::Size(None, 0.05)));
         if let Some(i) = island.filter(|_| islands) {
@@ -475,10 +476,38 @@ impl App {
         v
     }
 
+    /// The apps there was no room for on this screen: the open ones first.
+    fn more_items(&self, oi: usize) -> Vec<Item> {
+        let on: Vec<&str> = self.outs.get(oi).map(|o| o.spots.iter().filter_map(|s| if let Act::App(id) = &s.act { Some(id.as_str()) } else { None }).collect()).unwrap_or_default();
+        let (open, closed): (Vec<_>, Vec<_>) = self.view_tasks().into_iter().filter(|t| !on.contains(&t.id.as_str())).partition(|t| !t.windows.is_empty());
+        let mut v = vec![];
+        for (head, list) in [("Open", open), ("Pinned", closed)] {
+            if !list.is_empty() {
+                v.push(Item::Head(head.into()));
+                v.extend(list.into_iter().map(|t| row(short(&t.name, 44), Do::Launch(t.id))));
+            }
+        }
+        if !v.is_empty() {
+            v.push(Item::Line);
+            v.push(row("Add or remove apps…", Do::PickApps));
+        }
+        v
+    }
+    pub fn open_more(&mut self) {
+        let Some((oi, _, _)) = self.at else { return };
+        let Some(r) = self.outs.get(oi).and_then(|o| o.spots.iter().find(|s| s.act == Act::More)).map(|s| s.r) else { return };
+        let top = self.outs[oi].shape.islands.iter().find(|i| i.0 == Island::Apps).map_or(r.y, |i| i.1.y);
+        let items = self.more_items(oi);
+        if let (false, Some(qh)) = (items.is_empty(), self.qh.clone()) {
+            self.open_menu(oi, Page::Other, items, (r.cx(), top), Some(Island::Apps), self.press_serial, &qh);
+        }
+    }
+
     /// Opens a menu above `at` (bar units on screen `oi`), closing any other.
     pub fn open_menu(&mut self, oi: usize, page: Page, items: Vec<Item>, at: (f32, f32), island: Option<Island>, serial: u32, qh: &QueueHandle<Self>) {
         self.close_menu();
         self.preview_close();
+        self.panel_close();
         let (Some(xdg), Some(seat)) = (self.xdg.as_ref(), self.seat.as_ref()) else { return };
         let Some(o) = self.outs.get(oi) else { return };
         let z = self.zoom();
@@ -679,6 +708,14 @@ impl App {
                 }
                 self.cfg.bar.pins = Some(self.pins.clone());
                 save(self);
+            }
+            Do::PickApps => {
+                // What is on the bar comes first, then everything else by name.
+                let tasks = self.view_tasks();
+                let mut all: Vec<_> = self.apps.all.values().filter(|a| self.pins.contains(&a.id) || !a.hidden && !a.name.is_empty()).collect();
+                all.sort_by_key(|a| (tasks.iter().position(|t| t.id == a.id).unwrap_or(usize::MAX), a.name.to_lowercase()));
+                let all = all.into_iter().map(|a| bbb_plugins::Choice { id: a.id.clone(), label: a.name.clone(), on: self.pins.contains(&a.id) }).collect();
+                crate::plugs::pick_apps(self.tx.clone(), all);
             }
             Do::Unpin(id) => {
                 self.pins.retain(|p| p != &id);
@@ -917,7 +954,8 @@ fn logout(what: &'static str) {
 }
 
 impl PopupHandler for App {
-    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, _: PopupConfigure) {
+    fn configure(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup, c: PopupConfigure) {
+        self.panel_placed(popup, c.position.0);
         if let Some(m) = &mut self.menu {
             if &m.popup == popup {
                 m.configured = true;
@@ -935,6 +973,9 @@ impl PopupHandler for App {
         }
         if self.preview.as_ref().is_some_and(|p| &p.popup == popup) {
             self.preview_close();
+        }
+        if self.panel_is(popup.wl_surface()) {
+            self.panel_close();
         }
     }
 }

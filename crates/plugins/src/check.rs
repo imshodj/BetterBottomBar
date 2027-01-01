@@ -1,7 +1,7 @@
 //! Trying a plugin without a bar: it runs for a few seconds and everything it does is written down.
 //! Nothing it asks for happens, apart from requests over the network.
 
-use crate::{engine, Battery, Choice, Host, Manifest, Output, Part, Power, Running, Setup, Shown};
+use crate::{engine, Battery, Choice, Host, Manifest, Output, Panel, Part, Power, Running, Setup, Shown};
 use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -82,6 +82,25 @@ impl Host for Paper {
         self.say(format!("asks     for the setting {} (answered with nothing)", s.key));
         false
     }
+    fn confirm(&self, _: &str, t: &str) -> bool {
+        self.say(format!("asks     {} (answered with no)", t.lines().next().unwrap_or_default()));
+        false
+    }
+    fn panel(&self, _: &str, _: i64, first: bool, p: Option<Panel>) {
+        self.say(match p {
+            Some(p) => format!(
+                "panel    {}{}: {}",
+                if first { "opens: " } else { "" },
+                [p.title, p.note].join(" ").trim(),
+                p.cards.iter().map(|c| format!("[{}: {}{}]", c.id, [c.label.as_str(), c.note.as_str()].join(" ").trim(), if c.clicks { " <clicks>" } else { "" })).collect::<Vec<_>>().join(" ")
+            ),
+            None => "panel    closes".into(),
+        });
+    }
+    fn picture(&self, _: &str, name: &str, b: &[u8]) -> Result<(), String> {
+        self.say(format!("picture  {name}: {} kB", b.len() / 1000));
+        Ok(())
+    }
     fn batteries(&self) -> Vec<Battery> {
         vec![Battery { name: "Test Mouse".into(), level: 0.4, charging: false, kind: "mouse".into(), online: true }]
     }
@@ -119,6 +138,7 @@ pub fn check(dir: &Path, set: &Map<String, Value>, seconds: f64) -> (String, boo
         std::thread::sleep(Duration::from_millis(400));
     }
     drop(r);
+    let _ = std::fs::remove_file(data.with_extension("trust"));
     let _ = std::fs::remove_file(data);
     out += &paper.lines.lock().unwrap().join("\n");
     let wrong = paper.wrong.lock().unwrap();

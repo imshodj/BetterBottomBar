@@ -200,6 +200,7 @@ dependencies = [
  "toml",
  "ureq",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]
