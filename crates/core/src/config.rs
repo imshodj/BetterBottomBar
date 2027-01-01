@@ -210,6 +210,8 @@ pub struct Bar {
     pub screens: Vec<String>,
     pub reserve_space: bool,
     pub magnify: bool,
+    /// Stack apps into two rows when they do not fit in one. Off unless asked.
+    pub two_rows: bool,
     /// App ids. `None` until the first change: then a few usual ones are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -255,6 +257,7 @@ impl Default for Bar {
             screens: vec![],
             reserve_space: true,
             magnify: true,
+            two_rows: false,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -362,8 +365,9 @@ mod tests {
         let c = Config::parse("[bar]\nshape = \"hexagon\"\ncorner = 7.0\n[bar.shapes]\ncpu = \"leaf\"\n");
         assert_eq!((c.bar.shape, c.bar.shapes["cpu"], c.bar.corner), (Form::Hexagon, Form::Leaf, 1.0));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-        let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\n");
-        assert_eq!((c.bar.shape, c.bar.gap), (Form::Pill, 3.0));
+        let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\ntwo_rows = true\n");
+        assert_eq!((c.bar.shape, c.bar.gap, c.bar.two_rows), (Form::Pill, 3.0, true));
+        assert!(!Config::default().bar.two_rows);
     }
     #[test]
     fn a_theme_of_ones_own() {

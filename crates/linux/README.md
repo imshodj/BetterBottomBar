@@ -88,7 +88,9 @@ screen, 0.7 % of one core while music plays and nothing is touched, 25 MB reside
   when it opens, and only once `--install` has written the `.desktop` file KWin asks for);
 - the start button's logo: right-click it, *Change logo*, for the system's, any installed icon or a picture of yours;
 - *Add or remove apps…* in the bar settings pins any installed app; a new one is known as soon as it is installed;
+- the pill grows with the track title and artist, and the apps island grows and shrinks with how many apps there are;
 - when the bar is full, icons move closer together, then closed pins make room for open apps, and ⋯ lists what there was no room for;
+- *Bar settings*, *Stack apps in two rows when they do not fit* (`two_rows` under `[bar]`) keeps more apps on the bar by making the apps island double-high; off unless you turn it on;
 - right-click menus: an app's windows, its own actions, pin and close (holding Alt: force quit); power on the Start mark; the music on the
   pill; and the bar's settings everywhere: sizes, gaps, shapes, glass, which islands show and in what order, style, colours;
 - islands slide aside on springs when one changes width;

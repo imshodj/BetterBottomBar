@@ -171,6 +171,8 @@ pub struct View<'a> {
     pub apps_shown: &'a [usize],
     /// How much room each gets.
     pub slot: f32,
+    /// One row, or two when the apps do not fit and that option is on.
+    pub apps_rows: u32,
     pub local: i64,
     pub name: &'a str,
     /// The icon of the app that plays, from its `.desktop` file.
@@ -279,17 +281,19 @@ pub fn h24(cfg: &Config) -> bool {
     }
 }
 
-/// An island's height before its own size.
-pub fn base_h(i: Island) -> f32 {
+/// An island's height before its own size. Apps take a second row when `rows` is 2.
+pub fn base_h(i: Island, rows: u32) -> f32 {
     if i == Island::Pill {
         PILL_H
+    } else if i == Island::Apps {
+        H * rows.max(1) as f32
     } else {
         H
     }
 }
 
 pub fn build(v: &View, fonts: &mut Fonts, icons: &mut Icons, k: f32, i: Island) -> Built {
-    let h = if i == Island::Pill { PILL_H } else { H };
+    let h = base_h(i, v.apps_rows);
     let mut f = Flow { k, fonts, out: Built { h, ..Default::default() }, x: 0.0, h };
     let frame = crate::theme::frame(v.cfg);
     let form = Outline::new(form_of(v.cfg, i.key()), v.cfg.bar.corner, h + 2.0 * frame, 1.0);
@@ -492,9 +496,12 @@ fn pill(f: &mut Flow, v: &View, icons: &mut Icons, k: f32) {
             }
             f.gap(10.0);
             let w = f.measure(&t.title, 13.0, 600).max(f.measure(&t.artist, 11.5, 400)).ceil() + 2.0;
-            let r = f.slot(w.clamp(60.0, 210.0));
-            f.out.cmds.push(Cmd::Text { s: t.title.clone(), r: rect(r.x, 6.0, r.w, 18.0), size: 13.0, weight: 600, c: c.text });
-            f.out.cmds.push(Cmd::Text { s: t.artist.clone(), r: rect(r.x, 23.0, r.w, 16.0), size: 11.5, weight: 400, c: c.dim });
+            let tw = w.clamp(60.0, 360.0);
+            let r = f.slot(tw);
+            let title = cut(f, &t.title, 13.0, 600, tw);
+            let artist = cut(f, &t.artist, 11.5, 400, tw);
+            f.out.cmds.push(Cmd::Text { s: title, r: rect(r.x, 6.0, r.w, 18.0), size: 13.0, weight: 600, c: c.text });
+            f.out.cmds.push(Cmd::Text { s: artist, r: rect(r.x, 23.0, r.w, 16.0), size: 11.5, weight: 400, c: c.dim });
             f.gap(8.0);
             let r = f.slot(30.0);
             f.out.cmds.push(Cmd::Glyph { g: if t.playing { g::PAUSE } else { g::PLAY }, r, size: 17.0, c: c.text });
@@ -545,17 +552,41 @@ fn decode(path: &str) -> Option<Pixmap> {
     Some(pm)
 }
 
+/// Text cut with an ellipsis where it would leave its room.
+fn cut(f: &mut Flow, s: &str, size: f32, weight: u16, w: f32) -> String {
+    if f.measure(s, size, weight) <= w {
+        return s.to_string();
+    }
+    let mut t: String = s.chars().collect();
+    while !t.is_empty() && f.measure(&format!("{t}…"), size, weight) > w {
+        t.pop();
+    }
+    format!("{}…", t.trim_end())
+}
+
 fn apps(f: &mut Flow, v: &View, icons: &mut Icons, k: f32) {
     let c = v.pal;
+    let rows = v.apps_rows.max(1) as usize;
+    let more = v.apps_shown.len() < v.tasks.len();
+    let n = 1 + v.apps_shown.len() + more as usize;
+    let cols = n.div_ceil(rows);
+    let row_h = f.h / rows as f32;
     f.gap(5.0);
-    let r = f.slot(v.slot);
-    let a = r.center(36f32.min(v.slot), 32.0);
-    let mut logo = |px: f32| icons.logo(v.cfg.bar.icons.get("start")?, px.round() as u32, c.text, c.accent);
-    let draw = logo(ICON * k).map_or(Draw::Mark, |img| Draw::Icon(img, logo(ICON * k * 1.3)));
-    f.out.sprites.push(Sprite { key: "start".into(), r: a.center(ICON, ICON), draw, magnify: true });
-    f.out.spots.push(Spot { r: a, key: "start".into(), act: Act::Start, radius: 11.0, glow: false });
-    for t in v.apps_shown.iter().filter_map(|n| v.tasks.get(*n)) {
-        let r = f.slot(v.slot);
+    let x0 = f.x;
+    let cell = |i: usize| {
+        let (col, row) = (i % cols, i / cols);
+        rect(x0 + col as f32 * v.slot, row as f32 * row_h, v.slot, row_h)
+    };
+    let place_start = |f: &mut Flow, icons: &mut Icons, r: Rect| {
+        let a = r.center(36f32.min(v.slot), 32.0);
+        let mut logo = |px: f32| icons.logo(v.cfg.bar.icons.get("start")?, px.round() as u32, c.text, c.accent);
+        let draw = logo(ICON * k).map_or(Draw::Mark, |img| Draw::Icon(img, logo(ICON * k * 1.3)));
+        f.out.sprites.push(Sprite { key: "start".into(), r: a.center(ICON, ICON), draw, magnify: true });
+        f.out.spots.push(Spot { r: a, key: "start".into(), act: Act::Start, radius: 11.0, glow: false });
+    };
+    place_start(f, icons, cell(0));
+    for (i, t) in v.apps_shown.iter().filter_map(|n| v.tasks.get(*n)).enumerate() {
+        let r = cell(i + 1);
         f.out.spots.push(Spot { r: r.center(38f32.min(v.slot), 34.0), key: t.id.clone(), act: Act::App(t.id.clone()), radius: 11.0, glow: false });
         let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON);
         // At the size it sits at, so at rest it is only copied; it grows from a larger one.
@@ -587,12 +618,13 @@ fn apps(f: &mut Flow, v: &View, icons: &mut Icons, k: f32) {
             });
         }
     }
-    if v.apps_shown.len() < v.tasks.len() {
-        let r = f.slot(v.slot);
+    if more {
+        let r = cell(n - 1);
         let alert = v.tasks.iter().enumerate().any(|(n, t)| t.alert && !v.apps_shown.contains(&n));
         f.out.cmds.push(Cmd::Glyph { g: g::MORE, r, size: 16.0, c: if alert { c.warn } else { c.dim } });
         f.spot(r.center(36f32.min(v.slot), 32.0), "more", Act::More, 11.0);
     }
+    f.x = x0 + cols as f32 * v.slot;
     f.gap(5.0);
 }
 

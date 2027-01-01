@@ -46,6 +46,8 @@ pub enum Do {
     Style(BarStyle),
     Magnify,
     Reserve,
+    /// Stack apps into two rows when they do not fit in one.
+    TwoRows,
     Theme(Theme),
     /// Asks for a colour of the custom theme.
     Colour(Part),

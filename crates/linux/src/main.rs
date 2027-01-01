@@ -110,6 +110,8 @@ pub struct App {
     media: std::sync::mpsc::Sender<sources::MediaCmd>,
 
     widths: HashMap<Island, Animated>,
+    /// One, or two while apps are stacked because they do not fit.
+    apps_rows: u32,
     anims: HashMap<String, Animated>,
     hover: Option<(usize, String)>,
     pressed: Option<String>,
@@ -175,7 +177,7 @@ impl App {
     }
     /// The strip the islands sit in, in bar units: the tallest of them and a margin.
     fn strip(&self) -> f32 {
-        let tallest = self.islands_shown().iter().map(|i| (bar::base_h(*i) + 2.0 * theme::frame(&self.cfg)) * self.island_size(*i)).fold(0.0, f32::max);
+        let tallest = self.islands_shown().iter().map(|i| (bar::base_h(*i, self.apps_rows) + 2.0 * theme::frame(&self.cfg)) * self.island_size(*i)).fold(0.0, f32::max);
         tallest + bar::MARGIN * 2.0 - 4.0
     }
     fn islands_height(&self) -> f32 {
@@ -481,6 +483,9 @@ impl App {
         let now = Instant::now();
         let moving = self.moving(now);
         self.land(now);
+        if self.cfg.bar.style == BarStyle::Islands {
+            self.settle_app_rows();
+        }
         // Anything still settling keeps its screen drawing until it has.
         for i in 0..self.outs.len() {
             let o = &self.outs[i];
@@ -531,20 +536,36 @@ impl App {
         }
     }
 
-    /// The islands side by side.
-    fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape) {
+    /// Height follows the apps: two rows only when that option is on and they do not fit.
+    fn settle_app_rows(&mut self) {
+        let mut rows = 1;
+        if self.cfg.bar.two_rows {
+            let z = self.zoom();
+            let screens: Vec<(f32, f32)> = self.outs.iter().filter(|o| o.configured && o.w > 0).map(|o| (o.w as f32 / z, o.scale.max(1) as f32 * z)).collect();
+            for (w, k) in screens {
+                rows = rows.max(self.measure_islands(k, w).3);
+            }
+        }
+        if rows != self.apps_rows {
+            self.apps_rows = rows;
+            self.fit_layers();
+        }
+    }
+
+    /// Measure the islands, then tighten or stack the apps until the row fits.
+    fn measure_islands(&mut self, k: f32, w: f32) -> (Vec<(Island, Built)>, HashMap<Island, f32>, f32, u32) {
         let tasks = self.view_tasks();
         let order = self.islands_shown();
         let sizes: HashMap<Island, f32> = order.iter().map(|i| (*i, self.island_size(*i))).collect();
         let gap = self.cfg.bar.gap;
-        // Measure first with every app, then leave out what does not fit.
         let mut built: Vec<(Island, Built)> = vec![];
         let mut slot = bar::SLOT;
         let mut apps_shown: Vec<usize> = (0..tasks.len()).collect();
+        let mut rows = 1u32;
         // What is open stays; pins that are not make room for it.
         let matters: Vec<u8> = tasks.iter().map(|t| if t.active { 0 } else { 2 - (!t.windows.is_empty() || self.starting.contains_key(&t.id)) as u8 }).collect();
         let player_icon = self.track.as_ref().and_then(|t| self.apps.all.get(&t.app).or_else(|| self.apps.for_window(&t.app))).map(|a| a.icon.clone()).unwrap_or_default();
-        for pass in 0..2 {
+        for pass in 0..3 {
             let view = View {
                 cfg: &self.cfg,
                 pal: self.pal,
@@ -555,6 +576,7 @@ impl App {
                 tasks: &tasks,
                 apps_shown: &apps_shown,
                 slot,
+                apps_rows: rows,
                 local: self.local_now(),
                 name: &self.name,
                 player_icon: &player_icon,
@@ -563,16 +585,52 @@ impl App {
             };
             built = order.iter().map(|i| (*i, bar::build(&view, &mut self.fonts, &mut self.icons, k * sizes[i], *i))).collect();
             let total: f32 = built.iter().map(|b| b.1.w * sizes[&b.0] + gap).sum::<f32>() - gap;
-            if pass == 0 && total > w - 2.0 * bar::MARGIN {
-                let others = total - built.iter().find(|b| b.0 == Island::Apps).map_or(0.0, |b| b.1.w * sizes[&b.0]);
-                let room = (w - 2.0 * bar::MARGIN - others) / sizes.get(&Island::Apps).copied().unwrap_or(1.0);
+            if total <= w - 2.0 * bar::MARGIN || pass == 2 {
+                break;
+            }
+            let others = total - built.iter().find(|b| b.0 == Island::Apps).map_or(0.0, |b| b.1.w * sizes[&b.0]);
+            let room = (w - 2.0 * bar::MARGIN - others) / sizes.get(&Island::Apps).copied().unwrap_or(1.0);
+            // Comfortable icons that do not fit one row stack, when that is allowed, before anything is squeezed or hidden.
+            if self.cfg.bar.two_rows && rows == 1 {
+                rows = 2;
+                slot = bar::SLOT;
+                apps_shown = (0..tasks.len()).collect();
+                continue;
+            }
+            if rows == 1 {
                 // Closer together first; only then are some left out.
                 slot = ((room - 10.0) / (tasks.len() + 1) as f32).clamp(bar::TIGHT, bar::SLOT);
                 apps_shown = bbb_core::layout::keep(&matters, bbb_core::layout::fit_apps(tasks.len() + 1, slot, 10.0, room + 0.1).saturating_sub(1));
             } else {
-                break;
+                let more = apps_shown.len() < tasks.len();
+                let n = 1 + apps_shown.len() + more as usize;
+                let cols = n.div_ceil(rows as usize).max(1);
+                let chrome = built.iter().find(|b| b.0 == Island::Apps).map_or(10.0, |b| (b.1.w - cols as f32 * slot).max(0.0));
+                let count = tasks.len() + 1;
+                let cols_at = |s: f32| ((room - chrome) / s).floor().max(1.0) as usize;
+                if cols_at(bar::SLOT) * 2 >= count {
+                    slot = bar::SLOT;
+                    apps_shown = (0..tasks.len()).collect();
+                } else if cols_at(bar::TIGHT) * 2 >= count {
+                    let need = count.div_ceil(2);
+                    slot = ((room - chrome) / need as f32).clamp(bar::TIGHT, bar::SLOT);
+                    apps_shown = (0..tasks.len()).collect();
+                } else {
+                    slot = bar::TIGHT;
+                    apps_shown = bbb_core::layout::keep(&matters, bbb_core::layout::fit_apps_rows(count, slot, chrome, room + 0.1, 2).saturating_sub(1));
+                }
             }
         }
+        (built, sizes, slot, rows)
+    }
+
+    /// The islands side by side.
+    fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape) {
+        let (built, sizes, _, rows) = self.measure_islands(k, w);
+        if rows != self.apps_rows {
+            self.apps_rows = rows;
+        }
+        let gap = self.cfg.bar.gap;
         // Widths move on springs, so an island that grows pushes the others aside smoothly.
         let mut items = vec![];
         for (i, b) in &built {
@@ -1102,7 +1160,7 @@ impl App {
             }
             (Grab::Island(i), _) => {
                 // The island is centred on the strip, so its top moves by half of what its height does.
-                let h0 = (bar::base_h(i) + 2.0 * theme::frame(&self.cfg)) * sc.from_value * z;
+                let h0 = (bar::base_h(i, self.apps_rows) + 2.0 * theme::frame(&self.cfg)) * sc.from_value * z;
                 let v = step(sc.from_value * (h0 + 2.0 * dy) / h0).clamp(0.5, 2.5);
                 if (v - self.island_size(i)).abs() > 1e-3 {
                     if (v - 1.0).abs() < 1e-3 {
@@ -1605,6 +1663,7 @@ fn main() {
         track: None,
         media: media_tx,
         widths: HashMap::new(),
+        apps_rows: 1,
         anims: HashMap::new(),
         hover: None,
         pressed: None,

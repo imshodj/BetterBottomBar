@@ -440,6 +440,9 @@ impl App {
         let theme = |n: &str, t| (n.to_string(), c.look.theme == t, Do::Theme(t));
         v.push(Item::Choice { label: "Colours".into(), of: vec![theme("Plasma", Theme::Auto), theme("Dark", Theme::Dark), theme("Light", Theme::Light), theme("Custom…", Theme::Custom)] });
         v.push(check("Icons grow under the pointer", if islands { c.bar.magnify } else { c.dock.magnification }, Do::Magnify));
+        if islands {
+            v.push(check("Stack apps in two rows when they do not fit", c.bar.two_rows, Do::TwoRows));
+        }
         v.push(check("Keep windows clear of the bar", c.bar.reserve_space, Do::Reserve));
         v.push(Item::Line);
         if self.screens().len() > 1 {
@@ -817,6 +820,10 @@ impl App {
             }
             Do::Reserve => {
                 self.cfg.bar.reserve_space = !self.cfg.bar.reserve_space;
+                save(self);
+            }
+            Do::TwoRows => {
+                self.cfg.bar.two_rows = !self.cfg.bar.two_rows;
                 save(self);
             }
             Do::Theme(t) => {

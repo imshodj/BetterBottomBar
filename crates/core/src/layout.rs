@@ -27,7 +27,13 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
 
 /// How many apps fit. With overflow one slot goes to the "more" button.
 pub fn fit_apps(count: usize, slot: f32, pad: f32, room: f32) -> usize {
-    let slots = ((room - pad) / slot).floor().max(1.0) as usize;
+    fit_apps_rows(count, slot, pad, room, 1)
+}
+
+/// How many of `count` fit in `rows` lines of slots. With overflow one slot goes to the "more" button.
+pub fn fit_apps_rows(count: usize, slot: f32, pad: f32, room: f32, rows: usize) -> usize {
+    let cols = ((room - pad) / slot).floor().max(1.0) as usize;
+    let slots = cols.saturating_mul(rows.max(1));
     if count <= slots {
         count
     } else {
@@ -76,5 +82,12 @@ mod tests {
         assert_eq!(fit_apps(5, 40.0, 10.0, 210.0), 5);
         assert_eq!(fit_apps(6, 40.0, 10.0, 210.0), 4);
         assert_eq!(fit_apps(3, 40.0, 10.0, 0.0), 0);
+    }
+    #[test]
+    fn two_rows_hold_twice_as_many() {
+        // Five columns in 210 with a pad of 10.
+        assert_eq!(fit_apps_rows(8, 40.0, 10.0, 210.0, 2), 8);
+        assert_eq!(fit_apps_rows(11, 40.0, 10.0, 210.0, 2), 9);
+        assert_eq!(fit_apps_rows(3, 40.0, 10.0, 0.0, 2), 1);
     }
 }
