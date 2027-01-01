@@ -1,8 +1,8 @@
 //! A theme of one's own: four colours, and everything else on the bar worked out from them.
 
 use crate::trim::{self, Trim};
-use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Colours, Config, Theme, Trim as Kind};
+use bbb_core::color::{rgb, Color, Palette};
+use bbb_core::config::{Colours, Config, Theme, Trim as Kind};
 
 /// What can be given a colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

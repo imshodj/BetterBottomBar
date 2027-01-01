@@ -19,34 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo test --locked -p betterbottombar-linux -p bbb-plugins -p smooth-core -p smooth-motion -p smooth-shapes
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt
+      - run: cargo fmt --all --check
+      - run: cargo test --workspace --locked
       - run: cargo build --release --locked -p betterbottombar-linux
-
-  check:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: check-${{ hashFiles('Cargo.lock') }}
-      - run: cargo fmt --check -p smooth-core -p smooth-motion -p smooth-shapes -p smooth-compose -p smooth-platform -p smooth-shell
-      - run: cargo clippy --workspace --exclude betterbottombar-linux --exclude bbb-plugins --all-targets --locked --keep-going
-      - run: cargo test --workspace --exclude betterbottombar-linux --exclude bbb-plugins --locked
-
-  release:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup update stable --no-self-update && rustup default stable
-      - run: cargo build --release --locked -p smooth-shell
-      - run: target\release\smooth.exe --version
-      - uses: actions/upload-artifact@v4
-        with:
-          name: smooth-x64
-          path: target/release/smooth.exe

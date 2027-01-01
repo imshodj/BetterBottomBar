@@ -1,8 +1,6 @@
-//! BetterBottomBar on Linux: a bar of glass islands with plugins, on KDE Plasma under Wayland.
-//! It grew out of Smooth, a Windows shell by fursonek, and shares its core.
+//! BetterBottomBar: a bar of glass islands with plugins, on KDE Plasma under Wayland.
 //!
-//! One layer-shell surface per screen holds the whole bar, as one window pair per screen does on
-//! Windows. KWin blurs what is behind the islands (ext-background-effect); the program paints the
+//! One layer-shell surface per screen holds the whole bar. KWin blurs what is behind the islands (ext-background-effect); the program paints the
 //! tint, rim, shadow and content itself, and sleeps whenever nothing moves.
 
 mod bar;
@@ -21,6 +19,10 @@ mod theme;
 mod trim;
 
 use bar::{Act, Built, Draw, Spot, Task, View};
+use bbb_core::color::Palette;
+use bbb_core::config::{BarStyle, Config, Form, Island, Theme};
+use bbb_core::{rect, Rect};
+use bbb_motion::{Animated, Motion};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
     delegate_registry,
@@ -42,10 +44,6 @@ use smithay_client_toolkit::{
     },
     shm::{slot::SlotPool, Shm, ShmHandler},
 };
-use smooth_core::color::Palette;
-use smooth_core::config::{BarStyle, Config, Form, Island, Theme};
-use smooth_core::{rect, Rect};
-use smooth_motion::{Animated, Motion};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -164,7 +162,7 @@ impl App {
         self.cfg.bar.sizes.get(i.key()).copied().unwrap_or(1.0)
     }
     fn islands_shown(&self) -> Vec<Island> {
-        self.cfg.bar.order.iter().copied().filter(|i| bar::ported(*i) && i.plugin_id().is_none_or(|id| self.plugs.visible(id) && !self.is_guest(id))).collect()
+        self.cfg.bar.order.iter().copied().filter(|i| i.plugin_id().is_none_or(|id| self.plugs.visible(id) && !self.is_guest(id))).collect()
     }
     /// Whether this plugin is drawn inside an island that is there.
     fn is_guest(&self, id: &str) -> bool {
@@ -524,7 +522,7 @@ impl App {
         }
     }
 
-    /// The islands side by side, as on Windows.
+    /// The islands side by side.
     fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape) {
         let tasks = self.view_tasks();
         let order = self.islands_shown();
@@ -555,7 +553,7 @@ impl App {
             if pass == 0 && total > w - 2.0 * bar::MARGIN {
                 let others = total - built.iter().find(|b| b.0 == Island::Apps).map_or(0.0, |b| b.1.w * sizes[&b.0]);
                 let room = (w - 2.0 * bar::MARGIN - others) / sizes.get(&Island::Apps).copied().unwrap_or(1.0);
-                apps_shown = smooth_core::layout::fit_apps(tasks.len() + 1, bar::SLOT, 10.0, room).saturating_sub(1);
+                apps_shown = bbb_core::layout::fit_apps(tasks.len() + 1, bar::SLOT, 10.0, room).saturating_sub(1);
             } else {
                 break;
             }
@@ -576,7 +574,7 @@ impl App {
                 };
                 a.go(now, bw, spring);
             }
-            items.push(smooth_core::layout::Item { kind: *i, w: a.value(now).round() });
+            items.push(bbb_core::layout::Item { kind: *i, w: a.value(now).round() });
         }
         // Slanted ones side by side lean into each other's room, so the space between them is the gap too.
         let lean: Vec<f32> = built.iter().map(|(i, b)| b.outline().lean() * sizes[i] / 2.0).collect();
@@ -589,7 +587,7 @@ impl App {
         for (i, (a, b)) in items.iter_mut().zip(&over) {
             i.w -= a + b;
         }
-        let placed = smooth_core::layout::row(&items, w, gap);
+        let placed = bbb_core::layout::row(&items, w, gap);
         let strip = self.strip();
         let middle = h - strip / 2.0;
 
@@ -1191,7 +1189,7 @@ impl App {
                 }
             }
             Note::Colour(part, c) => {
-                if smooth_core::color::Color::parse(&c).is_some() {
+                if bbb_core::color::Color::parse(&c).is_some() {
                     let mut all = self.cfg.look.colours.clone();
                     *part.of_mut(&mut all) = c.trim().to_lowercase();
                     self.run_menu(menu::Do::Colours(all, true));
@@ -1218,11 +1216,11 @@ fn config_path() -> std::path::PathBuf {
 
 fn motion_of(cfg: &Config) -> Motion {
     Motion {
-        style: if cfg.look.style == smooth_core::config::MotionStyle::Calm { smooth_motion::Style::Calm } else { smooth_motion::Style::Springy },
+        style: if cfg.look.style == bbb_core::config::MotionStyle::Calm { bbb_motion::Style::Calm } else { bbb_motion::Style::Springy },
         speed: match cfg.look.speed {
-            smooth_core::config::MotionSpeed::Relaxed => smooth_motion::Speed::Relaxed,
-            smooth_core::config::MotionSpeed::Snappy => smooth_motion::Speed::Snappy,
-            _ => smooth_motion::Speed::Normal,
+            bbb_core::config::MotionSpeed::Relaxed => bbb_motion::Speed::Relaxed,
+            bbb_core::config::MotionSpeed::Snappy => bbb_motion::Speed::Snappy,
+            _ => bbb_motion::Speed::Normal,
         },
         reduced: desk::ini(&desk::home().join(".config/kdeglobals"), "KDE", "AnimationDurationFactor").and_then(|v| v.parse::<f32>().ok()) == Some(0.0),
     }
@@ -1266,7 +1264,7 @@ fn set_from_args(args: &[String]) -> bool {
                 cfg.look.colours = theme::ready().into_iter().find(|(n, _)| theme::key(n) == theme::key(v)).unwrap().1;
             }
             ("--colour", v) => {
-                let found = v.split_once('=').and_then(|(n, c)| Some((theme::Part::ALL.into_iter().find(|p| p.key() == n)?, smooth_core::color::Color::parse(c)?)));
+                let found = v.split_once('=').and_then(|(n, c)| Some((theme::Part::ALL.into_iter().find(|p| p.key() == n)?, bbb_core::color::Color::parse(c)?)));
                 let Some((part, c)) = found else {
                     eprintln!("betterbottombar: --colour wants part=#rrggbb, e.g. bubble=#1e1e2e (parts: bubble text accent edge)");
                     continue;
@@ -1377,29 +1375,6 @@ fn running() -> Option<i32> {
     (exe.file_name() == me.file_name() && pid != std::process::id() as i32).then_some(pid)
 }
 
-/// The bar was called Smooth before: what that installed goes, so there are not two of them.
-/// Its settings stay where they are; they have been taken over.
-fn replace_smooth() {
-    let bin = desk::home().join(".local/bin/smooth");
-    let pid = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("smooth.pid");
-    if let Some(p) = std::fs::read_to_string(pid).ok().and_then(|t| t.trim().parse::<i32>().ok()) {
-        if program(&p.to_string()).as_deref() == Some(bin.as_path()) {
-            unsafe { libc::kill(p, libc::SIGTERM) };
-        }
-    }
-    let ours = |p: &std::path::Path| std::fs::read_to_string(p).is_ok_and(|t| t.lines().any(|l| l == format!("Exec={}", bin.display())));
-    let mut found = false;
-    for f in [".config/autostart/smooth.desktop", ".local/share/applications/smooth.desktop"] {
-        let f = desk::home().join(f);
-        if ours(&f) && std::fs::remove_file(&f).is_ok() {
-            found = true;
-        }
-    }
-    if found && std::fs::remove_file(&bin).is_ok() {
-        println!("replaced {}", bin.display());
-    }
-}
-
 /// Into `~/.local/bin`, started with every Plasma session; or out again.
 fn install(on: bool) {
     let bin = desk::home().join(".local/bin/betterbottombar");
@@ -1427,7 +1402,6 @@ fn install(on: bool) {
             return;
         }
     }
-    replace_smooth();
     // KWin lets a program see the open windows and take their pictures only if its entry says so.
     let entry = format!(
         "[Desktop Entry]\nType=Application\nName=BetterBottomBar\nComment=A bar of glass islands with plugins\nExec={}\nIcon=view-app-grid-symbolic\nX-KDE-autostart-phase=2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nCategories=Utility;\n",
@@ -1491,9 +1465,7 @@ fn main() {
             return;
         }
     }
-    if !has("--uninstall") {
-        desk::take_over();
-    }
+    if !has("--uninstall") {}
     if has("--install") || has("--uninstall") {
         return install(has("--install"));
     }

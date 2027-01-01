@@ -1,5 +1,5 @@
 //! Springs that can be interrupted at any moment without a jump, and the motion
-//! tokens the shell is built from. No OS code.
+//! tokens the bar is built from. No OS code.
 
 use std::time::{Duration, Instant};
 
@@ -13,12 +13,6 @@ pub struct Spring {
 impl Spring {
     pub const fn new(omega: f32, zeta: f32) -> Self {
         Self { omega, zeta }
-    }
-
-    /// What Windows calls the period of a spring animation. Despite the name it is not the time of
-    /// one oscillation but the inverse of the angular frequency (measured, not documented).
-    pub fn period(&self) -> Duration {
-        Duration::from_secs_f32(1.0 / self.omega)
     }
 
     /// Position and velocity `t` seconds after starting at `x0` with velocity `v0`.
@@ -134,7 +128,7 @@ pub enum Speed {
 pub struct Motion {
     pub style: Style,
     pub speed: Speed,
-    /// Windows' "Animation effects" is off: everything arrives at once.
+    /// Animations are switched off: everything arrives at once.
     pub reduced: bool,
 }
 

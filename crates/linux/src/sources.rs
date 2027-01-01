@@ -158,7 +158,7 @@ fn disk(path: &str) -> (u64, u64) {
     (s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64)
 }
 
-/// Load every two seconds, as on Windows.
+/// Load every two seconds.
 pub fn stats(tx: Sender<Msg>) {
     std::thread::Builder::new()
         .name("stats".into())

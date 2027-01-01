@@ -5,11 +5,11 @@ use crate::menu::{self, check, go, notes, row, step, wrap, Do, Item, Menu, Page}
 use crate::plugs;
 use crate::theme::{self, Part};
 use crate::{config_path, desk, motion_of, pins, sources, App, BarStyle};
+use bbb_core::config::{Colours, Form, Island, Theme, Trim};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
 use smithay_client_toolkit::shell::xdg::XdgPositioner;
 use smithay_client_toolkit::shm::slot::SlotPool;
-use smooth_core::config::{Colours, Form, Island, Theme, Trim};
 use std::time::Instant;
 use tiny_skia::Pixmap;
 use wayland_client::protocol::wl_shm;
@@ -25,10 +25,6 @@ fn island_name(i: Island) -> &'static str {
         Island::Cpu => "Processor",
         Island::Disk => "Disk",
         Island::Network => "Network",
-        Island::Ai => "AI limits",
-        Island::Github => "GitHub",
-        Island::ScreenTime => "Screen time",
-        Island::Wallpaper => "Wallpaper",
         Island::Plugin(_) => "Plugin",
     }
 }
@@ -177,7 +173,7 @@ impl App {
             Page::Logo => {
                 v.push(Item::Head("Logo".into()));
                 let now = self.cfg.bar.icons.get("start");
-                v.push(check("Four squares", now.is_none(), Do::Logo(None)));
+                v.push(check("Bubbles", now.is_none(), Do::Logo(None)));
                 let mut known = vec![];
                 known.extend(desk::distribution());
                 known.push(("KDE Plasma".into(), "start-here-kde-plasma".into()));
@@ -197,7 +193,7 @@ impl App {
             }
             Page::Theme => {
                 let l = &self.cfg.look;
-                let set = |c: &Colours| Part::ALL.iter().filter_map(|p| smooth_core::color::Color::parse(p.of(c))).collect::<Vec<_>>();
+                let set = |c: &Colours| Part::ALL.iter().filter_map(|p| bbb_core::color::Color::parse(p.of(c))).collect::<Vec<_>>();
                 v.push(Item::Head("Start from".into()));
                 v.push(Item::Dots { label: "Plasma's colours".into(), of: vec![], value: String::new(), on: l.colours == Colours::default(), act: Do::Colours(Colours::default(), false), keep: true });
                 if l.mine != Colours::default() {

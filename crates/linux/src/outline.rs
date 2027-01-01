@@ -1,7 +1,7 @@
 //! The outline of a bubble: what its glass, its blur and the edge that cuts its content all follow.
 
-use smooth_core::config::{Config, Form};
-use smooth_core::{rect, Rect};
+use bbb_core::config::{Config, Form};
+use bbb_core::{rect, Rect};
 use tiny_skia::{Path, PathBuilder};
 
 /// A form and how much of it there is at each corner: a radius, or what is cut away.

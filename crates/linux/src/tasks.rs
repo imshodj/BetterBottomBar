@@ -1,5 +1,4 @@
-//! Open windows, from KWin's Plasma window-management protocol: what the Windows shell reads with
-//! EnumWindows and the shell hook.
+//! Open windows, from KWin's Plasma window-management protocol.
 
 use crate::App;
 use smithay_client_toolkit::dispatch2::Dispatch2;

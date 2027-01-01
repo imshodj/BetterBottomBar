@@ -134,7 +134,7 @@ pub struct Palette {
     pub on_accent: Color,
     /// Glass tint, top and bottom.
     pub tint: (Color, Color),
-    /// The opaque fallback when Windows' transparency effects are off.
+    /// The colour of the glass where nothing may shine through.
     pub solid: Color,
     pub rim: Color,
     pub good: Color,

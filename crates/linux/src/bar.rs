@@ -1,15 +1,13 @@
-//! The islands, measured and turned into things to draw. Sizes and spacing are those of the
-//! Windows bar (`shell/src/views/bar.rs`), so the two look the same.
+//! The islands, measured and turned into things to draw.
 
 use crate::desk::Icons;
 use crate::outline::{form_of, Outline};
 use crate::paint::{Fonts, Painter};
 use crate::sources::{Stats, Track};
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Config, Island};
-use smooth_core::date::{clock, minutes, Date};
-use smooth_core::i18n::{tr, weekday_short};
-use smooth_core::{rect, Rect};
+use bbb_core::color::{Color, Palette};
+use bbb_core::config::{Config, Island};
+use bbb_core::date::{clock, minutes, Date};
+use bbb_core::{rect, Rect};
 use std::rc::Rc;
 use tiny_skia::Pixmap;
 
@@ -252,10 +250,10 @@ fn gauge(f: &mut Flow, c: &Palette, v: f32, g: char) {
 
 pub fn greeting(v: &View) -> String {
     let hello = match minutes(v.local) / 60 {
-        5..=11 => tr("Good morning"),
-        12..=17 => tr("Good afternoon"),
-        18..=22 => tr("Good evening"),
-        _ => tr("Good night"),
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        18..=22 => "Good evening",
+        _ => "Good night",
     };
     let name = if v.cfg.general.name.is_empty() { v.name } else { &v.cfg.general.name };
     if name.is_empty() {
@@ -267,8 +265,8 @@ pub fn greeting(v: &View) -> String {
 
 pub fn h24(cfg: &Config) -> bool {
     match cfg.general.clock {
-        smooth_core::config::Clock::H24 => true,
-        smooth_core::config::Clock::H12 => false,
+        bbb_core::config::Clock::H24 => true,
+        bbb_core::config::Clock::H12 => false,
         _ => {
             let l = std::env::var("LC_TIME").or_else(|_| std::env::var("LANG")).unwrap_or_default();
             !(l.starts_with("en_US") || l.starts_with("en_CA") || l.starts_with("en_AU") || l.starts_with("en_PH") || l.starts_with("en_IN"))
@@ -283,11 +281,6 @@ pub fn base_h(i: Island) -> f32 {
     } else {
         H
     }
-}
-
-/// Whether this island has anything to show on Linux yet.
-pub fn ported(i: Island) -> bool {
-    matches!(i, Island::Plugin(_) | Island::Status | Island::Pill | Island::Apps | Island::Memory | Island::Cpu | Island::Disk | Island::Network)
 }
 
 pub fn build(v: &View, fonts: &mut Fonts, icons: &mut Icons, k: f32, i: Island) -> Built {
@@ -328,7 +321,7 @@ pub fn build(v: &View, fonts: &mut Fonts, icons: &mut Icons, k: f32, i: Island) 
             }
             let from = f.x;
             f.gap(9.0);
-            f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
+            f.text(&format!("{} {}", day.weekday_short(), day.d), 13.0, 400, c.dim);
             f.gap(7.0);
             let h24 = h24(v.cfg);
             f.sized(&clock(minutes(v.local), h24), &clock(20 * 60 + 48, h24), 13.5, 600, c.text);
@@ -368,7 +361,7 @@ pub fn build(v: &View, fonts: &mut Fonts, icons: &mut Icons, k: f32, i: Island) 
                     f.gap(8.0);
                     f.text(&bytes(s.disk_free), 13.0, 600, c.text);
                     f.gap(5.0);
-                    f.text(tr("free"), 12.5, 400, c.dim);
+                    f.text("free", 12.5, 400, c.dim);
                 }
                 Island::Network => {
                     for (glyph, val) in [('↓', s.down), ('↑', s.up)] {
@@ -616,11 +609,13 @@ pub fn paint(p: &mut Painter, b: &Built, at: (f32, f32)) {
     }
 }
 
-/// Smooth's mark: four rounded squares, two in the accent.
+/// The bar's own mark: bubbles of two sizes, two rows of them.
 pub fn mark(p: &mut Painter, r: Rect, c: &Palette) {
-    for (dx, dy) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        let s = r.h * 0.285;
-        let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-        p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
-    }
+    let (d, gap) = (r.h * 0.33, r.h * 0.08);
+    let (wide, soft) = (r.h * 0.47, c.accent.mix(c.text, 0.55));
+    let (x, y) = (r.cx() - (d + gap + wide) / 2.0, r.cy() - d - gap / 2.0);
+    p.fill(rect(x, y, d, d), d / 2.0, soft);
+    p.fill(rect(x + d + gap, y, wide, d), d / 2.0, c.accent);
+    p.fill(rect(x, y + d + gap, wide, d), d / 2.0, c.accent);
+    p.fill(rect(x + wide + gap, y + d + gap, d, d), d / 2.0, soft);
 }

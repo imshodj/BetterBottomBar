@@ -1,0 +1,11 @@
+BetterBottomBar
+Copyright (c) 2026-2027 BetterBottomBar contributors
+Licensed under the GNU General Public License, version 3.
+
+Parts of crates/core, crates/motion, crates/shapes and crates/linux are based on Smooth
+(https://github.com/fursonek/smooth), copyright (c) 2026 Smooth contributors, used under the
+GNU General Public License, version 3; motion and shapes under MIT or Apache 2.0. They have been
+changed here since December 2026.
+
+crates/linux/tests/drive.c and crates/linux/tests/fake-input.xml come from cupertino-dock
+(GPL-3.0-or-later).

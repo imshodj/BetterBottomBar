@@ -5,11 +5,11 @@ use crate::outline::Outline;
 use crate::paint::{Fonts, Painter};
 use crate::theme::Part;
 use crate::trim::Trim;
+use bbb_core::color::{Color, Palette};
+use bbb_core::config::{BarStyle, Colours, Form, Island, Theme};
+use bbb_core::{rect, Rect};
 use smithay_client_toolkit::shell::xdg::popup::Popup;
 use smithay_client_toolkit::shm::slot::SlotPool;
-use smooth_core::color::{Color, Palette};
-use smooth_core::config::{BarStyle, Colours, Form, Island, Theme};
-use smooth_core::{rect, Rect};
 use std::time::Instant;
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
 
@@ -353,7 +353,7 @@ pub fn layout(items: &[Item], w: f32, fonts: &mut Fonts) -> Vec<Zone> {
 
 pub fn paint(p: &mut Painter, m: &Menu, pal: &Palette, trim: Option<Trim>) {
     let (w, h) = m.size;
-    let tint = |c: smooth_core::color::Color| c.alpha((c.a + 0.12).min(0.97));
+    let tint = |c: bbb_core::color::Color| c.alpha((c.a + 0.12).min(0.97));
     p.panel(rect(0.0, 0.0, w, h), RADIUS.into(), (tint(pal.tint.0), tint(pal.tint.1)), pal.rim, None, 0.0, trim);
     let lit = pal.glow.alpha((pal.glow.a * 2.6).min(0.3));
     if let Some(z) = m.hover.and_then(|n| m.zones.get(n)) {

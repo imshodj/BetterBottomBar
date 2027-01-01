@@ -1,6 +1,6 @@
 [package]
 name = "betterbottombar-linux"
-description = "BetterBottomBar on Linux: a bar of glass islands on KDE Plasma (Wayland)"
+description = "A bar of glass bubbles for KDE Plasma (Wayland)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,9 +19,9 @@ libc = "0.2.192"
 resvg = "0.51"
 serde_json.workspace = true
 smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
-smooth-core.workspace = true
-smooth-motion.workspace = true
-smooth-shapes.workspace = true
+bbb-core.workspace = true
+bbb-motion.workspace = true
+bbb-shapes.workspace = true
 tiny-skia = "0.12"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }

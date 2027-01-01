@@ -41,6 +41,10 @@ impl Date {
     pub fn weekday(&self) -> usize {
         (self.days() + 3).rem_euclid(7) as usize
     }
+    /// Mon, Tue, …
+    pub fn weekday_short(&self) -> &'static str {
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][self.weekday() % 7]
+    }
     pub fn month_len(&self) -> u8 {
         match self.m {
             2 => 28 + ((self.y % 4 == 0 && self.y % 100 != 0) || self.y % 400 == 0) as u8,
@@ -134,7 +138,7 @@ mod tests {
         for z in -200_000..200_000 {
             assert_eq!(Date::from_days(z).days(), z);
         }
-        assert_eq!(Date::new(2026, 12, 24).weekday(), 3); // Thursday
+        assert_eq!(Date::new(2026, 12, 24).weekday_short(), "Thu");
         assert_eq!(Date::new(2026, 12, 24).week_start(true), Date::new(2026, 12, 21));
         assert_eq!(Date::new(2026, 12, 24).week_start(false), Date::new(2026, 12, 20));
         assert_eq!(Date::new(2026, 1, 31).add_months(1), Date::new(2026, 2, 28));

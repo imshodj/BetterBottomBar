@@ -135,7 +135,6 @@ These need no permission:
 
 ## Good manners
 
-- Works on Linux, Windows and macOS alike unless it runs programs: say so in the description then.
 - Something that could do harm by a slip (unlocking a door, deleting) belongs in the menu, not on a click.
 - Show the effect of a click at once, then correct it when the real answer comes.
 - Keep tokens in a `secret` setting or in `bar.store`, and never put them in `text`, `title` or `bar.log`.

@@ -1,7 +1,7 @@
 //! What the desktop already knows: KDE's colours, installed apps and their icons.
 
-use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Config, Theme};
+use bbb_core::color::{rgb, Color, Palette};
+use bbb_core::config::{Config, Theme};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tiny_skia::Pixmap;
@@ -34,17 +34,6 @@ pub fn own_dir() -> PathBuf {
     config_home().join("betterbottombar")
 }
 
-/// This began as Smooth: its settings are taken along the first time, and left as they were.
-pub fn take_over() {
-    let (old, new) = (config_home().join("smooth/config.toml"), own_dir().join("config.toml"));
-    if !new.exists() && old.is_file() {
-        let _ = std::fs::create_dir_all(own_dir());
-        if std::fs::copy(&old, &new).is_ok() {
-            println!("settings taken over from {}", old.display());
-        }
-    }
-}
-
 /// Whether there is such a program.
 pub fn has(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
@@ -74,7 +63,7 @@ fn kde_color(v: &str) -> Option<Color> {
     (p.len() >= 3).then(|| Color { r: p[0] / 255.0, g: p[1] / 255.0, b: p[2] / 255.0, a: 1.0 })
 }
 
-/// The palette: Smooth's own, from KDE's accent and whether its colour scheme is dark.
+/// The palette, from KDE's accent and whether its colour scheme is dark.
 pub fn palette(cfg: &Config) -> Palette {
     let kg = config_home().join("kdeglobals");
     let window = ini(&kg, "Colors:Window", "BackgroundNormal").and_then(|v| kde_color(&v));
@@ -87,7 +76,7 @@ pub fn palette(cfg: &Config) -> Palette {
         .or_else(|| ini(&kg, "General", "AccentColor").and_then(|v| kde_color(&v)))
         .or_else(|| ini(&kg, "Colors:Selection", "BackgroundNormal").and_then(|v| kde_color(&v)))
         .unwrap_or(rgb(0x7c8cff));
-    let plain = Palette::new(dark, smooth_core::color::vivid(accent), cfg.look.tint);
+    let plain = Palette::new(dark, bbb_core::color::vivid(accent), cfg.look.tint);
     match cfg.look.theme {
         Theme::Custom => crate::theme::palette(&cfg.look.colours, plain, cfg.look.tint),
         _ => plain,

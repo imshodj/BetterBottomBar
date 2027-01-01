@@ -3,10 +3,10 @@
 use crate::bar::Act;
 use crate::sources::Msg;
 use crate::{App, Shape};
+use bbb_core::{rect, Rect};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::shell::xdg::{popup::Popup, XdgPositioner};
 use smithay_client_toolkit::shm::slot::SlotPool;
-use smooth_core::{rect, Rect};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -219,7 +219,7 @@ impl App {
         let big = self.icons.get(&icon, (44.0 * k).round() as u32);
         {
             let mut d = crate::paint::Painter { pm: &mut pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
-            let tint = |c: smooth_core::color::Color| c.alpha((c.a + 0.1).min(0.97));
+            let tint = |c: bbb_core::color::Color| c.alpha((c.a + 0.1).min(0.97));
             d.panel(rect(0.0, 0.0, p.size.0, p.size.1), RADIUS.into(), (tint(pal.tint.0), tint(pal.tint.1)), pal.rim, None, 0.0, crate::theme::trim(&self.cfg, 1.0));
             for (n, uuid) in p.windows.iter().enumerate() {
                 let c = p.card(n);
@@ -248,8 +248,8 @@ impl App {
                 d.text(&title, words, 12.5, 500, if active { pal.accent } else { pal.text }, 0.5);
                 if let Some((_, cross)) = over {
                     let r = p.cross(n);
-                    d.circle(r.cx(), r.cy(), 12.0, if cross { pal.bad } else { smooth_core::color::Color::BLACK.alpha(0.55) });
-                    d.glyph(CROSS, r, 14.0, smooth_core::color::Color::WHITE);
+                    d.circle(r.cx(), r.cy(), 12.0, if cross { pal.bad } else { bbb_core::color::Color::BLACK.alpha(0.55) });
+                    d.glyph(CROSS, r, 14.0, bbb_core::color::Color::WHITE);
                 }
             }
         }

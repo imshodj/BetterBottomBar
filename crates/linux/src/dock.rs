@@ -5,10 +5,10 @@
 use crate::bar::{Act, Spot};
 use crate::paint::Painter;
 use crate::{App, Shape};
-use smooth_core::color::Color;
-use smooth_core::config::Dock;
-use smooth_core::rect;
-use smooth_motion::{Animated, Spring};
+use bbb_core::color::Color;
+use bbb_core::config::Dock;
+use bbb_core::rect;
+use bbb_motion::{Animated, Spring};
 use std::f32::consts::PI;
 use std::time::Instant;
 use tiny_skia::Pixmap;
@@ -189,7 +189,7 @@ impl App {
         let bar = rect(bar_x0, h - MARGIN - g.bar, bar_x1 - bar_x0, g.bar);
 
         // cupertino-dock's glass, over KWin's blur.
-        let own = self.cfg.look.theme == smooth_core::config::Theme::Custom;
+        let own = self.cfg.look.theme == bbb_core::config::Theme::Custom;
         let pal = self.pal;
         let (fill, rim, hair) = if own {
             (pal.tint.0, pal.rim, Color::BLACK.alpha(if dark { 0.5 } else { 0.16 }))

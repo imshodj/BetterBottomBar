@@ -1,13 +1,12 @@
 //! Drawing on the CPU: glass, rings, charts, text and pictures, in physical pixels.
 //!
-//! On Windows the compositor draws the glass and moves things; here the bar paints itself into a
-//! shared-memory buffer and KWin only adds the blur behind it.
+//! The bar paints itself into a shared-memory buffer; KWin only adds the blur behind it.
 
 use crate::outline::Outline;
 use crate::trim::Trim;
+use bbb_core::color::Color;
+use bbb_core::{rect, Rect};
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
-use smooth_core::color::Color;
-use smooth_core::{rect, Rect};
 use std::collections::HashMap;
 use tiny_skia::{FillRule, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pixmap, Point, Shader, Stroke, Transform};
 
@@ -128,7 +127,7 @@ impl<'a> Painter<'a> {
         }
     }
 
-    /// Glass as on Windows: a tint that darkens towards the bottom, a rim of light, a soft shadow.
+    /// Glass: a tint that darkens towards the bottom, a rim of light, a soft shadow.
     /// What is behind it is blurred by KWin.
     pub fn glass(&mut self, r: Rect, form: Outline, tint: (Color, Color), rim: Color, hairline: Option<Color>, shadow: f32, trim: Option<Trim>) {
         let k = self.k;

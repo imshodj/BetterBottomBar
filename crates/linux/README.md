@@ -1,8 +1,6 @@
-# BetterBottomBar on Linux
+# The bar
 
-A bar of glass islands with plugins, on **KDE Plasma 6 under Wayland**. It is a fork of
-[Smooth](https://github.com/fursonek/smooth) by fursonek (GPL-3.0), a shell for Windows, and has its sizes, colours and
-springs; the parts that had no Windows in them (`core`, `motion`, `shapes`) are shared.
+A bar of glass islands with plugins, on **KDE Plasma 6 under Wayland**.
 
 ```
 cargo linux                         # = cargo build --release -p betterbottombar-linux
@@ -26,7 +24,7 @@ betterbottombar --tile 56 --magnified 100    # the dock's icons at rest and unde
 
 The running bar follows the config file as soon as it changes, by hand or through these.
 
-Settings live in `~/.config/betterbottombar/config.toml`; those of an earlier `~/.config/smooth` are copied the first time.
+Settings live in `~/.config/betterbottombar/config.toml`.
 `BBB_DEBUG=1` prints how long each screen takes to draw.
 
 ## Plugins
@@ -46,18 +44,15 @@ there, whichever is installed. The plugin starts again whenever its files change
 Settings of plugins, tokens among them, are kept in `~/.config/betterbottombar/plugins.json`, readable only by you but
 not encrypted.
 
-## How it maps
+## How it works
 
-| Windows | Linux |
-|---|---|
-| a window pair per screen, DirectComposition visuals | one `wlr-layer-shell` surface per screen, painted with tiny-skia into shared memory |
-| live backdrop brush | KWin's blur behind the islands (`ext-background-effect-v1`), traced around their outlines |
-| springs run by the compositor | the same springs (`motion`), sampled on frame callbacks only while something moves |
-| EnumWindows and the shell hook | `org_kde_plasma_window_management` |
-| GlobalSystemMediaTransportControls | MPRIS on the session bus, woken by its signals |
-| PDH and GetSystemTimes | `/proc/stat`, `/proc/meminfo`, `/proc/net/dev`, `statvfs` |
-| Start | Plasma's own launcher (`activateLauncherMenu`), else KRunner |
-| pins | `bar.pins` in the config; on first run the ones from cupertino-dock |
+- one `wlr-layer-shell` surface per screen, painted with tiny-skia into shared memory;
+- KWin's blur behind the islands (`ext-background-effect-v1`), traced around their outlines;
+- springs sampled on frame callbacks, only while something moves;
+- windows from `org_kde_plasma_window_management`, music from MPRIS, woken by its signals;
+- load from `/proc/stat`, `/proc/meminfo`, `/proc/net/dev` and `statvfs`;
+- Start opens Plasma's own launcher (`activateLauncherMenu`), else KRunner;
+- pins are `bar.pins` in the config; on first run the ones from cupertino-dock, if it is there.
 
 Measured on a Ryzen 7 5800X with four 1440p screens: first frame 85 ms after starting, about 2 ms to draw a
 screen, 0.7 % of one core while music plays and nothing is touched, 25 MB resident.
@@ -99,8 +94,6 @@ Home Assistant. `cargo test -p bbb-plugins` tries the sandbox, a stand-in for Di
 
 ## Not yet
 
-The home panel, quick settings, the clipboard list, screenshots in the pill, plugins on Windows and macOS, plugins in the dock style, Alt+Tab, moving window previews,
-the AI-limit, GitHub, screen-time and wallpaper islands, notifications, auto-hide, the settings
-window, Polish on Linux, the top edge, fractional scaling at full sharpness, and drag to reorder. KWin offers what they need (`zkde_screencast_unstable_v1` for
-previews, `ext_data_control_v1` for the clipboard, `kde_screen_edge_manager_v1` for hiding), so they are work, not
-walls.
+A home panel, quick settings, a clipboard list, plugins in the dock style, Alt+Tab, moving window previews, auto-hide, a
+settings window, the top edge, fractional scaling at full sharpness, and drag to reorder. KWin offers what they need
+(`zkde_screencast_unstable_v1` for previews, `ext_data_control_v1` for the clipboard, `kde_screen_edge_manager_v1` for hiding).

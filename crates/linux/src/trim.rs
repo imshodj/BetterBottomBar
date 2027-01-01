@@ -3,8 +3,8 @@
 //! by how far it is from the edge, so it fits any size and shape.
 
 use crate::outline::Outline;
-use smooth_core::color::{rgb, Color};
-use smooth_core::Rect;
+use bbb_core::color::{rgb, Color};
+use bbb_core::Rect;
 use tiny_skia::Pixmap;
 
 /// How wide it is, in bar units at size 1.
@@ -154,8 +154,8 @@ fn reach(edge: &[(f32, f32)], x: f32, y: f32) -> (f32, (f32, f32)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::config::Form;
-    use smooth_core::rect;
+    use bbb_core::config::Form;
+    use bbb_core::rect;
 
     #[test]
     fn it_follows_every_form_and_leaves_the_middle_alone() {
