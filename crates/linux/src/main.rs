@@ -10,6 +10,7 @@ mod dock;
 mod menu;
 mod outline;
 mod paint;
+mod panel;
 mod plugs;
 mod popup;
 mod preview;
@@ -133,6 +134,10 @@ pub struct App {
     alt: bool,
     keyboard: Option<wayland_client::protocol::wl_keyboard::WlKeyboard>,
     preview: Option<preview::Preview>,
+    /// What a plugin opened; the click one may come from; the one whose button was just pressed to fold it.
+    panel: Option<panel::Open>,
+    panel_asked: Option<panel::Asked>,
+    panel_shut: Option<(String, String)>,
     pictures: HashMap<String, Option<Pixmap>>,
     plugs: plugs::Plugs,
     tx: calloop::channel::Sender<sources::Msg>,
@@ -389,10 +394,13 @@ impl App {
             }
             Act::Plugin { id, part } => {
                 if button == BTN_LEFT {
-                    self.plugs.click(&id, &part);
+                    if !self.panel_asked(&id, &part) {
+                        self.plugs.click(&id, &part);
+                    }
                 }
             }
-            Act::More | Act::None => {}
+            Act::More => self.open_more(),
+            Act::None => {}
         }
     }
 
@@ -482,6 +490,7 @@ impl App {
         }
         self.draw_menu();
         self.draw_preview();
+        self.draw_panel();
     }
 
     fn draw(&mut self, oi: usize, qh: &QueueHandle<Self>) {
@@ -530,7 +539,10 @@ impl App {
         let gap = self.cfg.bar.gap;
         // Measure first with every app, then leave out what does not fit.
         let mut built: Vec<(Island, Built)> = vec![];
-        let mut apps_shown = tasks.len();
+        let mut slot = bar::SLOT;
+        let mut apps_shown: Vec<usize> = (0..tasks.len()).collect();
+        // What is open stays; pins that are not make room for it.
+        let matters: Vec<u8> = tasks.iter().map(|t| if t.active { 0 } else { 2 - (!t.windows.is_empty() || self.starting.contains_key(&t.id)) as u8 }).collect();
         let player_icon = self.track.as_ref().and_then(|t| self.apps.all.get(&t.app).or_else(|| self.apps.for_window(&t.app))).map(|a| a.icon.clone()).unwrap_or_default();
         for pass in 0..2 {
             let view = View {
@@ -541,7 +553,8 @@ impl App {
                 cpu: &self.cpu,
                 track: self.track.as_ref(),
                 tasks: &tasks,
-                apps_shown,
+                apps_shown: &apps_shown,
+                slot,
                 local: self.local_now(),
                 name: &self.name,
                 player_icon: &player_icon,
@@ -553,7 +566,9 @@ impl App {
             if pass == 0 && total > w - 2.0 * bar::MARGIN {
                 let others = total - built.iter().find(|b| b.0 == Island::Apps).map_or(0.0, |b| b.1.w * sizes[&b.0]);
                 let room = (w - 2.0 * bar::MARGIN - others) / sizes.get(&Island::Apps).copied().unwrap_or(1.0);
-                apps_shown = bbb_core::layout::fit_apps(tasks.len() + 1, bar::SLOT, 10.0, room).saturating_sub(1);
+                // Closer together first; only then are some left out.
+                slot = ((room - 10.0) / (tasks.len() + 1) as f32).clamp(bar::TIGHT, bar::SLOT);
+                apps_shown = bbb_core::layout::keep(&matters, bbb_core::layout::fit_apps(tasks.len() + 1, slot, 10.0, room + 0.1).saturating_sub(1));
             } else {
                 break;
             }
@@ -797,6 +812,7 @@ impl CompositorHandler for App {
                 o.waiting = false;
             }
         }
+        self.panel_frame(surface);
     }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
@@ -915,6 +931,22 @@ impl PointerHandler for App {
                 }
                 continue;
             }
+            if self.panel_is(&e.surface) {
+                let at = Some((e.position.0 as f32, e.position.1 as f32));
+                match e.kind {
+                    PointerEventKind::Enter { serial } => {
+                        self.enter_serial = serial;
+                        self.cursor_now = None;
+                        self.panel_pointer(at, None);
+                    }
+                    PointerEventKind::Motion { .. } => self.panel_pointer(at, None),
+                    PointerEventKind::Press { serial, .. } => self.press_serial = serial,
+                    PointerEventKind::Release { button, .. } => self.panel_pointer(at, Some(button)),
+                    PointerEventKind::Leave { .. } => self.panel_pointer(None, None),
+                    _ => {}
+                }
+                continue;
+            }
             let Some(oi) = self.outs.iter().position(|o| o.layer.wl_surface() == &e.surface) else { continue };
             // Into bar units, which everything is laid out in.
             let z = self.zoom();
@@ -950,6 +982,7 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Press { button, serial, .. } => {
                     self.press_serial = serial;
+                    self.panel_press();
                     if button == BTN_RIGHT {
                         // A menu for what is under the pointer, opening above it.
                         let spot = self.spot_at(oi, x, y).cloned();
@@ -1150,6 +1183,20 @@ impl App {
                 self.retell();
             }
             Note::Set(id, key, v) => self.plugs.set(&id, &key, v),
+            Note::Panel(id, n, first, p) => self.panel_news(id, n, first, p),
+            Note::Picture(id, name, img) => self.panel_picture(&id, name, img),
+            Note::Pins(on, off) => {
+                self.pins.retain(|p| !off.contains(p));
+                let new: Vec<String> = on.into_iter().filter(|p| !self.pins.contains(p)).collect();
+                self.pins.extend(new);
+                self.cfg.bar.pins = Some(self.pins.clone());
+                let _ = self.cfg.save(&config_path());
+                self.apply_cfg();
+            }
+            Note::Apps => {
+                self.apps = desk::Apps::load();
+                self.icons = desk::Icons::new();
+            }
             Note::Launch(app) => {
                 // One on the bar behaves as if its icon was clicked; any other is started.
                 if self.view_tasks().iter().any(|t| t.id == app) {
@@ -1578,6 +1625,9 @@ fn main() {
         alt: false,
         keyboard: None,
         preview: None,
+        panel: None,
+        panel_asked: None,
+        panel_shut: None,
         pictures: HashMap::new(),
         plugs,
         tx: tx.clone(),
@@ -1588,6 +1638,7 @@ fn main() {
     };
 
     plugs::watch(tx.clone());
+    plugs::watch_apps(tx.clone());
     sources::stats(tx.clone());
     sources::sound(tx.clone());
     sources::media(tx, media_rx);
@@ -1671,7 +1722,7 @@ fn main() {
 
     while !app.exit {
         // While something moves, wake for its next frame; otherwise sleep until something happens.
-        let wait = if app.moving(Instant::now()) { Some(Duration::from_millis(4)) } else { app.preview_due() };
+        let wait = if app.moving(Instant::now()) || app.panel_moving(Instant::now()) { Some(Duration::from_millis(4)) } else { app.preview_due() };
         if app.restart {
             app.exit = true;
         }

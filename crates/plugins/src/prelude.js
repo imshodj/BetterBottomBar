@@ -57,6 +57,29 @@
     handlers = seen;
   };
 
+  // What is open out of the bar: its functions, by the number of the panel.
+  const panels = new Map();
+  const spread = (n, o, first) => {
+    const { title = '', note = '', back, buttons = [], cards = [], closed, ...rest } = o;
+    const odd = Object.keys(rest)[0];
+    if (odd) throw new TypeError(`a panel has title, note, back, buttons, cards and closed, not ${odd}`);
+    const seen = new Map();
+    if (back) seen.set('back', func(back, 'back'));
+    if (closed) seen.set('closed', func(closed, 'closed'));
+    const text = (x, keys) => { for (const k of keys) if (x[k] !== undefined) x[k] = x[k] === null ? '' : String(x[k]); return x; };
+    const panel = {
+      title: String(title), note: String(note ?? ''), back: !!back,
+      buttons: buttons.filter(Boolean).map(({ click, ...b }, i) => { seen.set(`button:${i}`, func(click, 'click of a button')); return text(b, ['icon', 'label']); }),
+      cards: cards.filter(Boolean).map(({ click, ...c }, i) => {
+        const id = String(c.id === undefined ? i : c.id);
+        if (click) seen.set(`card:${id}`, func(click, 'click of a card'));
+        return text({ ...c, id, clicks: !!click }, ['label', 'note', 'picture', 'icon']);
+      }),
+    };
+    call('panel', { id: n, first, panel });
+    panels.set(n, seen);
+  };
+
   const bar = {
     show(parts) { shown = [].concat(parts).filter(Boolean); push(); },
     menu(lines) { common = lines || []; if (shown) push(); },
@@ -91,6 +114,23 @@
       }
       const r = await later('fetch', { url: String(url), method: String(o.method || 'GET').toUpperCase(), headers, body: body === undefined ? null : String(body) });
       return { status: r.status, ok: r.status >= 200 && r.status < 300, headers: r.headers, text: () => r.body, json: () => parse(r.body) };
+    },
+    // A picture for a panel, kept by the bar under a name; the plugin never holds it.
+    async picture(name, url, o = {}) {
+      const r = await later('picture', { name: String(name), url: String(url), method: 'GET', headers: { ...(o.headers || {}) }, body: null });
+      return { status: r.status, ok: r.status === 200 };
+    },
+    // Asks the user about the certificate a device made for itself; gives whether it is trusted now.
+    trust(url) { return later('trust', { url: String(url) }); },
+    // Opens out of the bar, after a click only.
+    panel(o) {
+      const n = next++;
+      spread(n, o, true);
+      return {
+        get open() { return panels.has(n); },
+        show(o) { if (panels.has(n)) spread(n, o, false); },
+        close() { if (panels.delete(n)) call('panel', { id: n, first: false, panel: null }); },
+      };
     },
     open(url) { call('open', { url: String(url) }); },
     apps() { return later('apps'); },
@@ -144,12 +184,19 @@
       case 'done': {
         const w = waiting.get(e.id);
         waiting.delete(e.id);
-        if (w) 'error' in e ? w.no(new Error(e.error)) : w.yes(e.value);
+        if (w) 'error' in e ? w.no(Object.assign(new Error(e.error), e.code ? { code: e.code } : {})) : w.yes(e.value);
         break;
       }
       case 'click': case 'menu': case 'scroll': {
         const f = handlers.get(e.type === 'menu' ? e.id : `${e.id}/${e.type}`);
         if (f) run(f, e.by);
+        break;
+      }
+      case 'panel': {
+        const p = panels.get(e.id);
+        if (e.what === 'closed') panels.delete(e.id);
+        const f = p && p.get(e.what);
+        if (f) run(f);
         break;
       }
       case 'message': { const c = channels.get(e.id); if (c && c.message) run(c.message, e.message); break; }

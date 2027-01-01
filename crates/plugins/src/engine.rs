@@ -2,7 +2,9 @@
 //! Whatever it asks for passes `Inside::call`, which checks the permissions before the host acts.
 
 use crate::manifest::{Kind, Manifest};
-use crate::node::{tidy, Entry, Part};
+use crate::node::{tidy, Entry, Panel, Part};
+use crate::tls::{origin, Own, Pins};
+use rquickjs::allocator::{Allocator, RustAllocator};
 use rquickjs::{CatchResultExt, Context, Function, Persistent, Runtime};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -23,6 +25,8 @@ const BODY: u64 = 8 << 20;
 const STORE: usize = 1 << 20;
 /// Requests, programs and dialogs under way at once.
 const BUSY: usize = 12;
+/// How an error starts that `bar.trust` may help with.
+const CERTIFICATE: &str = "certificate: ";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
@@ -63,7 +67,7 @@ pub struct Output {
 }
 
 /// What the program around the plugins does for them. Permissions have been checked by then.
-/// `ask`, `pick`, `run`, `apps`, `batteries` and `power` may take their time: they are called on a thread of their own.
+/// `ask`, `pick`, `confirm`, `picture`, `run`, `apps`, `batteries` and `power` may take their time: they are called on a thread of their own.
 pub trait Host: Send + Sync + 'static {
     fn show(&self, plugin: &str, shown: Shown);
     /// Something went wrong, or no longer is.
@@ -79,6 +83,12 @@ pub trait Host: Send + Sync + 'static {
     fn pick(&self, from: &str, title: &str, options: &[Choice], many: bool) -> Option<Vec<String>>;
     /// Asks the user for one of the plugin's settings and keeps it. `now` is empty for a secret.
     fn setup(&self, plugin: &str, setting: &crate::Setting, now: &Value) -> bool;
+    /// A yes or no from the user, asked by the bar itself about something that deserves a second look.
+    fn confirm(&self, from: &str, text: &str) -> bool;
+    /// Opens the plugin's panel (`first`), changes it, or closes it. `n` tells one from the next.
+    fn panel(&self, plugin: &str, n: i64, first: bool, panel: Option<Panel>);
+    /// A picture for a panel, as it came over the network.
+    fn picture(&self, plugin: &str, name: &str, bytes: &[u8]) -> Result<(), String>;
     fn batteries(&self) -> Vec<Battery>;
     fn power(&self) -> Result<Power, String>;
     fn set_power(&self, profile: &str) -> Result<(), String>;
@@ -129,6 +139,10 @@ impl Running {
     pub fn menu(&self, entry: &str) {
         let _ = self.tx.send(In::Event(json!({ "type": "menu", "id": entry })));
     }
+    /// A click in panel `n` (`card:ID`, `button:0`, `back`), or that it is `closed`.
+    pub fn panel(&self, n: i64, what: &str) {
+        let _ = self.tx.send(In::Event(json!({ "type": "panel", "id": n, "what": what })));
+    }
     pub fn settings(&self, s: Map<String, Value>) {
         let _ = self.tx.send(In::Settings(s));
     }
@@ -137,6 +151,67 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         let _ = self.tx.send(In::Stop);
+    }
+}
+
+/// Memory for a plugin, up to its limit. QuickJS can lose the error when there is no more halfway through
+/// a job, and the plugin would just fall silent; `short` remembers that it happened.
+struct Meter {
+    used: usize,
+    short: Rc<Cell<bool>>,
+}
+impl Meter {
+    fn room(&self, more: usize) -> bool {
+        let ok = self.used.saturating_add(more) <= MEMORY;
+        if !ok {
+            self.short.set(true);
+        }
+        ok
+    }
+    fn took(&mut self, p: *mut u8) -> *mut u8 {
+        if p.is_null() {
+            self.short.set(true);
+        } else {
+            self.used += unsafe { RustAllocator::usable_size(p) } + 16;
+        }
+        p
+    }
+}
+// Everything is handed on to `RustAllocator`; this only counts, and refuses what is too much.
+unsafe impl Allocator for Meter {
+    fn alloc(&mut self, size: usize) -> *mut u8 {
+        if !self.room(size) {
+            return std::ptr::null_mut();
+        }
+        let p = RustAllocator.alloc(size);
+        self.took(p)
+    }
+    fn calloc(&mut self, count: usize, size: usize) -> *mut u8 {
+        if count == 0 || size == 0 || !self.room(count.saturating_mul(size)) {
+            return std::ptr::null_mut();
+        }
+        let p = RustAllocator.calloc(count, size);
+        self.took(p)
+    }
+    unsafe fn dealloc(&mut self, p: *mut u8) {
+        self.used -= RustAllocator::usable_size(p) + 16;
+        RustAllocator.dealloc(p)
+    }
+    unsafe fn realloc(&mut self, p: *mut u8, size: usize) -> *mut u8 {
+        let old = RustAllocator::usable_size(p);
+        if !self.room(size.saturating_sub(old)) {
+            return std::ptr::null_mut();
+        }
+        let q = RustAllocator.realloc(p, size);
+        if q.is_null() {
+            self.short.set(true);
+            return q;
+        }
+        self.used -= old + 16;
+        self.took(q)
+    }
+    unsafe fn usable_size(p: *mut u8) -> usize {
+        RustAllocator::usable_size(p)
     }
 }
 
@@ -151,6 +226,7 @@ struct Inside {
     store: RefCell<Map<String, Value>>,
     data: PathBuf,
     agent: ureq::Agent,
+    pins: Arc<Pins>,
     busy: Arc<AtomicUsize>,
     asking: Arc<AtomicBool>,
     links: RefCell<HashMap<i64, crate::channel::Link>>,
@@ -287,11 +363,55 @@ impl Inside {
                 let to = s("profile");
                 self.later(id, move || host.set_power(&to).map(|_| Value::Null))?;
             }
-            "fetch" => {
+            "fetch" | "picture" => {
                 let set = self.settings.borrow();
                 let url = p.reaches(&s("url"), |k| set.get(k).and_then(|v| v.as_str()).map(str::to_string))?;
-                let agent = self.agent.clone();
-                self.later(id, move || fetch(&agent, url, &a))?;
+                let (agent, pins) = (self.agent.clone(), self.pins.clone());
+                if op == "fetch" {
+                    self.later(id, move || {
+                        let (status, headers, body) = request(&agent, &pins, url, &a)?;
+                        Ok(json!({ "status": status, "headers": headers, "body": String::from_utf8_lossy(&body) }))
+                    })?;
+                } else {
+                    let (plugin, name) = (self.m.id.clone(), s("name"));
+                    self.later(id, move || {
+                        let (status, _, body) = request(&agent, &pins, url, &a)?;
+                        if status == 200 {
+                            host.picture(&plugin, &name, &body)?;
+                        }
+                        Ok(json!({ "status": status }))
+                    })?;
+                }
+            }
+            "trust" => {
+                let set = self.settings.borrow();
+                let url = p.typed().reaches(&s("url"), |k| set.get(k).and_then(|v| v.as_str()).map(str::to_string))?;
+                if url.scheme() != "https" {
+                    return Err("only https addresses have a certificate".into());
+                }
+                if self.asking.swap(true, Ordering::AcqRel) {
+                    return Err("one question at a time".into());
+                }
+                let (agent, pins, asking, from) = (self.agent.clone(), self.pins.clone(), self.asking.clone(), self.m.name.clone());
+                let started = self.later(id, move || {
+                    let r = trust(&agent, &pins, &url, |t| host.confirm(&from, t));
+                    asking.store(false, Ordering::Release);
+                    r.map(|y| json!(y))
+                });
+                if started.is_err() {
+                    self.asking.store(false, Ordering::Release);
+                }
+                started?;
+            }
+            "panel" => {
+                let mut panel: Option<Panel> = serde_json::from_value(a["panel"].clone()).map_err(|e| format!("the panel has something wrong: {e}"))?;
+                if let Some(p) = &mut panel {
+                    p.tidy();
+                    if let Some(i) = p.icons().find(|i| crate::icon(i).is_none()) {
+                        return Err(format!("there is no icon {i:?}{}", crate::near(i)));
+                    }
+                }
+                host.panel(&self.m.id, id, a["first"] == true, panel);
             }
             "connect" => {
                 let name = s("channel");
@@ -333,7 +453,10 @@ impl Inside {
             busy.fetch_sub(1, Ordering::AcqRel);
             let _ = tx.send(In::Done(match r {
                 Ok(v) => json!({ "type": "done", "id": id, "value": v }),
-                Err(e) => json!({ "type": "done", "id": id, "error": e }),
+                Err(e) => match e.strip_prefix(CERTIFICATE) {
+                    Some(e) => json!({ "type": "done", "id": id, "error": e, "code": "certificate" }),
+                    None => json!({ "type": "done", "id": id, "error": e }),
+                },
             }));
         });
         r.map(|_| ()).map_err(|e| {
@@ -354,7 +477,27 @@ impl Inside {
     }
 }
 
-fn fetch(agent: &ureq::Agent, url: url::Url, a: &Value) -> Result<Value, String> {
+/// Asks the user whether to trust the certificate this address made for itself. Nothing is sent there
+/// before: the connection ends as soon as it has shown the certificate.
+fn trust(agent: &ureq::Agent, pins: &Pins, url: &url::Url, confirm: impl Fn(&str) -> bool) -> Result<bool, String> {
+    let at = origin(url);
+    let tried = agent.head(format!("https://{at}/")).call();
+    let Some(print) = pins.refused(&at) else { return tried.map(|_| true).map_err(|e| format!("could not reach {at}: {e}")) };
+    let shown = print.to_uppercase().as_bytes().chunks(2).map(|b| String::from_utf8_lossy(b).into_owned()).collect::<Vec<_>>();
+    let shown = shown.chunks(16).map(|l| l.join(":")).collect::<Vec<_>>().join("\n");
+    let text = match pins.known(&at) {
+        None => format!("{at} uses a certificate it made itself, as most devices at home do.\n\nTrust it if this is your device and you are on your own network. From then on only this certificate is accepted there.\n\nSHA-256:\n{shown}"),
+        Some(_) => format!("{at} answers with ANOTHER certificate than the one you trusted.\n\nThat is normal after the device was reset, replaced or updated. Otherwise something may be posing as it: do not trust it then.\n\nSHA-256:\n{shown}"),
+    };
+    if !confirm(&text) {
+        return Ok(false);
+    }
+    pins.trust(&at, &print)?;
+    Ok(true)
+}
+
+fn request(agent: &ureq::Agent, pins: &Pins, url: url::Url, a: &Value) -> Result<(u16, Map<String, Value>, Vec<u8>), String> {
+    let at = origin(&url);
     let shown = url.host_str().unwrap_or_default().to_string();
     let mut b = ureq::http::Request::builder().method(a["method"].as_str().unwrap_or("GET")).uri(url.as_str());
     for (k, v) in a["headers"].as_object().into_iter().flatten() {
@@ -363,7 +506,11 @@ fn fetch(agent: &ureq::Agent, url: url::Url, a: &Value) -> Result<Value, String>
         }
         b = b.header(k, v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()));
     }
-    let say = |e: ureq::Error| format!("could not reach {shown}: {e}");
+    let say = |e: ureq::Error| match (pins.refused(&at), pins.known(&at)) {
+        (Some(_), None) => format!("{CERTIFICATE}{shown} uses a certificate it made itself, which has to be trusted first"),
+        (Some(_), Some(_)) => format!("{CERTIFICATE}{shown} answers with another certificate than the one you trusted"),
+        _ => format!("could not reach {shown}: {e}"),
+    };
     let r = match a["body"].as_str() {
         Some(t) => agent.run(b.body(t.as_bytes().to_vec()).map_err(|e| e.to_string())?),
         None => agent.run(b.body(()).map_err(|e| e.to_string())?),
@@ -372,16 +519,14 @@ fn fetch(agent: &ureq::Agent, url: url::Url, a: &Value) -> Result<Value, String>
     let headers: Map<String, Value> = r.headers().iter().map(|(k, v)| (k.to_string(), json!(String::from_utf8_lossy(v.as_bytes())))).collect();
     let status = r.status().as_u16();
     let body = r.into_body().into_with_config().limit(BODY).read_to_vec().map_err(say)?;
-    Ok(json!({ "status": status, "headers": headers, "body": String::from_utf8_lossy(&body) }))
+    Ok((status, headers, body))
 }
 
 /// One for each plugin, so connections are kept but nothing is shared between them. Redirects are
 /// handed to the plugin: following them here could lead out of what was allowed.
-#[allow(deprecated)] // ring, because it builds everywhere without a C++ toolchain and cmake
-pub fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider())).build();
-    ureq::Agent::config_builder()
-        .tls_config(tls)
+pub fn agent(pins: Arc<Pins>) -> ureq::Agent {
+    use ureq::unversioned::{resolver::DefaultResolver, transport::*};
+    let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .max_redirects_will_error(false)
@@ -390,13 +535,14 @@ pub fn agent() -> ureq::Agent {
         .user_agent("BetterBottomBar")
         .timeout_connect(Some(Duration::from_secs(8)))
         .timeout_global(Some(Duration::from_secs(25)))
-        .build()
-        .into()
+        .build();
+    ureq::Agent::with_parts(config, ().chain(TcpConnector::default()).chain(Own::new(pins)), DefaultResolver::default())
 }
 
 fn live(setup: Setup, host: Arc<dyn Host>, tx: Sender<In>, rx: Receiver<In>, stop: Arc<AtomicBool>) {
     let id = setup.manifest.id.clone();
     let store = std::fs::read_to_string(&setup.data).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let pins = Arc::new(Pins::open(setup.data.with_extension("trust")));
     let inside = Rc::new(Inside {
         m: Arc::new(setup.manifest),
         host: host.clone(),
@@ -406,7 +552,8 @@ fn live(setup: Setup, host: Arc<dyn Host>, tx: Sender<In>, rx: Receiver<In>, sto
         last: RefCell::new(None),
         store: RefCell::new(store),
         data: setup.data,
-        agent: agent(),
+        agent: agent(pins.clone()),
+        pins,
         busy: Default::default(),
         asking: Default::default(),
         links: Default::default(),
@@ -424,8 +571,8 @@ fn live(setup: Setup, host: Arc<dyn Host>, tx: Sender<In>, rx: Receiver<In>, sto
 }
 
 fn turns(script: &str, settings: Map<String, Value>, inside: &Rc<Inside>, rx: Receiver<In>, stop: &Arc<AtomicBool>) -> Result<(), String> {
-    let rt = Runtime::new().map_err(|e| e.to_string())?;
-    rt.set_memory_limit(MEMORY);
+    let short = Rc::new(Cell::new(false));
+    let rt = Runtime::new_with_alloc(Meter { used: 0, short: short.clone() }).map_err(|e| e.to_string())?;
     rt.set_max_stack_size(1 << 20);
     let until = Rc::new(Cell::new(Instant::now() + TURN));
     let over = Rc::new(Cell::new(false));
@@ -497,9 +644,13 @@ fn turns(script: &str, settings: Map<String, Value>, inside: &Rc<Inside>, rx: Re
         Ok(())
     })?;
     let work = || -> Result<(), String> {
-        // Work that was promised; its own failures were told where they were caught.
         while rt.is_job_pending() {
-            let _ = context.with(|ctx| ctx.drain_jobs().map_err(|_| ()));
+            // Promises keep their failures to themselves; what comes out here nobody else will tell,
+            // such as the memory running out halfway.
+            let failed = context.with(|ctx| ctx.drain_jobs().err().map(|e| e.into_value(&ctx).map_or_else(|e| e.to_string(), |v| words(&v))));
+            if let Some(text) = failed.filter(|_| !over.get() && !stop.load(Ordering::Relaxed)) {
+                inside.trouble(&text);
+            }
             if over.get() || Instant::now() > until.get() {
                 return Err(LATE.into());
             }
@@ -518,6 +669,9 @@ fn turns(script: &str, settings: Map<String, Value>, inside: &Rc<Inside>, rx: Re
         if r.is_ok() {
             for (_, _, text) in &left {
                 inside.trouble(text);
+            }
+            if short.replace(false) {
+                inside.trouble("out of memory: a plugin may use 64 MB");
             }
         }
         r
@@ -591,7 +745,13 @@ pub fn effective(m: &Manifest, set: &Map<String, Value>) -> Map<String, Value> {
                 (Value::String(t), Kind::Url) => {
                     // People type `homeassistant.local:8123`.
                     let t = t.trim().trim_end_matches('/');
-                    json!(if t.is_empty() || t.contains("://") { t.to_string() } else { format!("http://{t}") })
+                    json!(match t.split_once("://") {
+                        _ if t.is_empty() => String::new(),
+                        // A key must not go out in the clear because of a missing letter.
+                        Some((_, rest)) if s.https => format!("https://{rest}"),
+                        Some(_) => t.to_string(),
+                        None => format!("{}://{t}", if s.https { "https" } else { "http" }),
+                    })
                 }
                 (Value::String(t), Kind::Secret) => json!(t.trim()),
                 _ => v,

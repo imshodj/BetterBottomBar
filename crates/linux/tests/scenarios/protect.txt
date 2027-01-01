@@ -1,0 +1,58 @@
+sleep 1000
+glide 1340 1050 120
+down 1
+sleep 40
+up 1
+sleep 1500
+shot trusted
+down 1
+sleep 40
+up 1
+sleep 1500
+shot board
+glide 1363 720 150
+sleep 100
+shot hover
+down 1
+sleep 40
+up 1
+sleep 1300
+shot large
+run sed 's/^/L /' $OUT/protect/log | tail -5 > $OUT/log-large
+key 1
+sleep 900
+shot escaped
+run cp $OUT/protect/log $OUT/log-closed
+sleep 2600
+run cp $OUT/protect/log $OUT/log-later
+glide 1340 1050 120
+down 1
+sleep 40
+up 1
+sleep 900
+shot again
+down 1
+sleep 40
+up 1
+sleep 900
+shot toggled
+down 1
+sleep 40
+up 1
+sleep 900
+glide 300 300 150
+down 1
+sleep 40
+up 1
+sleep 700
+shot outside
+glide 1340 1050 120
+down 1
+sleep 40
+up 1
+sleep 900
+down 3
+sleep 40
+up 3
+sleep 700
+shot menu

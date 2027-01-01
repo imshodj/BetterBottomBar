@@ -23,7 +23,7 @@ macro_rules! built_in {
     };
 }
 #[allow(clippy::type_complexity)]
-static SHIPPED: &[(&str, &[(&str, &str)])] = built_in!("home-assistant", "discord", "shortcuts", "batteries", "power-profile", "weather");
+static SHIPPED: &[(&str, &[(&str, &str)])] = built_in!("home-assistant", "discord", "shortcuts", "batteries", "power-profile", "weather", "unifi-protect");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Offer {
@@ -66,7 +66,7 @@ fn trusted(address: &str) -> Result<url::Url, String> {
     }
 }
 fn get(u: &url::Url, most: u64) -> Result<Vec<u8>, String> {
-    let r = crate::engine::agent().get(u.as_str()).call().map_err(|e| format!("{u}: {e}"))?;
+    let r = crate::engine::agent(Default::default()).get(u.as_str()).call().map_err(|e| format!("{u}: {e}"))?;
     if r.status().as_u16() != 200 {
         return Err(format!("{u}: answered {}", r.status().as_u16()));
     }
