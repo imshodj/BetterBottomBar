@@ -1,0 +1,18 @@
+id = "shortcuts"
+name = "Shortcuts"
+version = "1.0.0"
+api = 1
+author = "BetterBottomBar"
+description = "Buttons of your own, as on a Stream Deck: start an app, open a web page or run a command."
+icon = "view-grid-plus"
+
+[permissions]
+run = ["*"]
+open = true
+apps = true
+
+[[settings]]
+key = "names"
+label = "Show names"
+type = "switch"
+default = false

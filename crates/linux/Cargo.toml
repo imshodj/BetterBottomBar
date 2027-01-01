@@ -1,0 +1,29 @@
+[package]
+name = "betterbottombar-linux"
+description = "BetterBottomBar on Linux: a bar of glass islands on KDE Plasma (Wayland)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "betterbottombar"
+path = "src/main.rs"
+
+[dependencies]
+bbb-plugins.workspace = true
+cosmic-text = "0.19"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+libc = "0.2.192"
+resvg = "0.51"
+serde_json.workspace = true
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop"] }
+smooth-core.workspace = true
+smooth-motion.workspace = true
+smooth-shapes.workspace = true
+tiny-skia = "0.12"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+zbus = "5"

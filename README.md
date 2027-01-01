@@ -1,3 +1,38 @@
+# BetterBottomBar
+
+A bar of glass bubbles for **KDE Plasma 6 on Wayland**, with plugins, themes and shapes of your own.
+
+![The bar in four themes and shapes](docs/images/betterbottombar.png)
+
+- apps, music, clock, volume, processor, memory, disks and network, each in a bubble you can resize, move and reshape;
+- plugins with a marketplace: Home Assistant, Discord, Shortcuts, Batteries, Power profile, Weather, or one you write (or have an AI write);
+- nine shapes, ready-made themes, your own colours, and a carved frame of gold and walnut;
+- a dock style with magnifying icons, window previews, launch bounce, any monitors you like.
+
+You need [Rust](https://rustup.rs) and a C compiler:
+
+```
+git clone https://github.com/imshodj/BetterBottomBar
+cd BetterBottomBar
+cargo linux
+./target/release/betterbottombar --try       # beside your panels, to have a look
+./target/release/betterbottombar --install   # copies it to ~/.local/bin and starts it with Plasma
+```
+
+Right-click the bar for everything else. [crates/linux/README.md](crates/linux/README.md) has the details, and
+[crates/plugins/GUIDE.md](crates/plugins/GUIDE.md) says how to write a plugin.
+
+It is early, and has been used on one computer so far. Windows and macOS do not have the plugins, shapes and themes yet.
+
+## Where it comes from
+
+BetterBottomBar is a fork, begun in December 2026, of [Smooth](https://github.com/fursonek/smooth) by fursonek, a shell for
+Windows 11. The Linux bar (`crates/linux`), the plugins (`crates/plugins`, `plugins`) and changes to `crates/core` are
+new here; the rest is Smooth's. It is free software under the same [GNU GPL, version 3](LICENSE). What follows is Smooth's own
+description of the Windows program; for that one, go to its own page.
+
+---
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>

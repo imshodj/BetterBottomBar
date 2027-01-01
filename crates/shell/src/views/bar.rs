@@ -133,7 +133,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
-        Island::Status | Island::Apps => None,
+        Island::Status | Island::Apps | Island::Plugin(_) => None,
     }
 }
 

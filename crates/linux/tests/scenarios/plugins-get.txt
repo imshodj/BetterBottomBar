@@ -1,0 +1,33 @@
+glide 846 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+glide 776 469 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+glide 800 936 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+glide 1010 772 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 900
+shot allow
+glide 800 973 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 1500
+shot on
+run cp $XDG_CONFIG_HOME/betterbottombar/plugins.json $OUT/state.json

@@ -1,0 +1,18 @@
+glide 517 1050 200
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+glide 640 853 120
+down 1
+sleep 40
+up 1
+sleep 700
+glide 480 824 120
+down 1
+sleep 40
+up 1
+sleep 700
+sleep 2000
+shot dialog

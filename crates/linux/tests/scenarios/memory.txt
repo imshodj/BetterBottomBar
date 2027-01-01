@@ -1,0 +1,34 @@
+sleep 300
+run grep -E "VmRSS|RssAnon|RssShmem" /proc/$(cat $XDG_RUNTIME_DIR/betterbottombar.pid)/status | tr -s "\n\t " " " >> $OUT/rss; echo >> $OUT/rss
+move 918 1050
+sleep 80
+down 1
+glide 918 985 900
+glide 918 1050 900
+up 1
+sleep 300
+run grep -E "VmRSS|RssAnon|RssShmem" /proc/$(cat $XDG_RUNTIME_DIR/betterbottombar.pid)/status | tr -s "\n\t " " " >> $OUT/rss; echo >> $OUT/rss
+move 918 1050
+sleep 80
+down 1
+glide 918 985 900
+glide 918 1050 900
+up 1
+sleep 300
+run grep -E "VmRSS|RssAnon|RssShmem" /proc/$(cat $XDG_RUNTIME_DIR/betterbottombar.pid)/status | tr -s "\n\t " " " >> $OUT/rss; echo >> $OUT/rss
+move 918 1050
+sleep 80
+down 1
+glide 918 985 900
+glide 918 1050 900
+up 1
+sleep 300
+run grep -E "VmRSS|RssAnon|RssShmem" /proc/$(cat $XDG_RUNTIME_DIR/betterbottombar.pid)/status | tr -s "\n\t " " " >> $OUT/rss; echo >> $OUT/rss
+move 918 1050
+sleep 80
+down 1
+glide 918 985 900
+glide 918 1050 900
+up 1
+sleep 300
+run grep -E "VmRSS|RssAnon|RssShmem" /proc/$(cat $XDG_RUNTIME_DIR/betterbottombar.pid)/status | tr -s "\n\t " " " >> $OUT/rss; echo >> $OUT/rss

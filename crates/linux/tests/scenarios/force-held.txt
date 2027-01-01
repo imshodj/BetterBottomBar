@@ -1,0 +1,33 @@
+# Alt pressed over the bar and let go elsewhere must not stay
+run kcalc &
+sleep 2500
+glide 1316 1050 120
+keydown 56
+sleep 200
+glide 600 400 120
+sleep 200
+keyup 56
+sleep 200
+glide 1316 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+shot stuck
+key 1
+sleep 300
+glide 600 400 120
+sleep 100
+keydown 56
+sleep 200
+glide 1316 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+shot first
+keyup 56
+sleep 300
+shot after

@@ -1,0 +1,20 @@
+glide 846 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+glide 776 469 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+shot plugins
+glide 800 936 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot market

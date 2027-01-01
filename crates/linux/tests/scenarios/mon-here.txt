@@ -1,0 +1,40 @@
+glide 846 1050 120
+sleep 60
+down 3
+sleep 40
+up 3
+sleep 600
+glide 760 918 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 600
+glide 760 872 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 900
+shot moved
+run echo "here off: $(grep -A3 '^screens' $XDG_CONFIG_HOME/betterbottombar/config.toml | tr -d '\n')" >> $OUT/said
+glide 2766 1050 120
+sleep 60
+down 3
+sleep 40
+up 3
+sleep 600
+glide 2680 918 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 600
+glide 2680 900 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 600
+shot last
+run echo "last one unticked: $(grep -A3 '^screens' $XDG_CONFIG_HOME/betterbottombar/config.toml | tr -d '\n')" >> $OUT/said

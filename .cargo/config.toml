@@ -1,0 +1,3 @@
+[alias]
+# The Windows crates do not build on Linux; this builds the Linux bar on its own.
+linux = "build --release -p betterbottombar-linux"

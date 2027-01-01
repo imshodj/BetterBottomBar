@@ -1,0 +1,8 @@
+move 846 1050
+sleep 100
+down 1
+glide 846 1035 300
+up 1
+sleep 500
+shot island
+run cp $XDG_CONFIG_HOME/betterbottombar/config.toml $OUT/after-island.toml

@@ -1,0 +1,30 @@
+id = "discord"
+name = "Discord"
+version = "1.0.0"
+api = 1
+author = "BetterBottomBar"
+description = "Mute, deafen, join and leave voice channels. Needs the Discord desktop app and a short setup."
+icon = "microphone"
+
+[permissions]
+network = ["discord.com"]
+channels = ["discord"]
+open = true
+
+[[settings]]
+key = "client_id"
+label = "Client ID"
+type = "text"
+help = "From your app at discord.com/developers/applications, under OAuth2."
+
+[[settings]]
+key = "client_secret"
+label = "Client secret"
+type = "secret"
+help = "From the same page. Also add http://localhost under Redirects there and save."
+
+[[settings]]
+key = "names"
+label = "Show channel names"
+type = "switch"
+default = true

@@ -1,0 +1,30 @@
+glide 846 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+glide 776 469 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+glide 800 964 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 2000
+shot what
+key 35
+key 23
+key 28
+sleep 1800
+shot name
+key 30
+key 48
+key 28
+sleep 2500
+shot made
+run ls -R $XDG_DATA_HOME/betterbottombar/plugins > $OUT/files

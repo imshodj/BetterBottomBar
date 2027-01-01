@@ -17,6 +17,14 @@ macro_rules! choice {
 
 choice!(Edge { Bottom, Top });
 choice!(
+    /// Islands side by side, or one shelf of apps that magnify under the pointer.
+    BarStyle { Islands, Dock }
+);
+choice!(
+    /// The outline of an island.
+    Form { Pill, Rounded, Square, Cut, Hexagon, Slanted, Leaf, Ticket, Tab }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -41,7 +49,11 @@ choice!(
     Seat { Bar, Panel, Hidden }
 );
 choice!(Glass { Live, Wallpaper, Solid });
-choice!(Theme { Dark, Light, Auto });
+choice!(
+    /// What goes around a bubble of the custom theme: a thin line, or carved gold and wood.
+    Trim { Thin, Moulding }
+);
+choice!(Theme { Dark, Light, Auto, Custom });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -81,8 +93,7 @@ impl Engine {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Island {
     Status,
     Pill,
@@ -95,9 +106,68 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    /// A plugin's, by the name it has in `bar.order`: `plugin:` and its id.
+    Plugin(&'static str),
+}
+
+/// What a plugin's island is called in the config.
+pub const PLUGIN: &str = "plugin:";
+
+impl Serialize for Island {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.key())
+    }
+}
+impl<'de> Deserialize<'de> for Island {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Island::from_key(&s).ok_or_else(|| serde::de::Error::custom(format!("no island {s:?}")))
+    }
 }
 
 impl Island {
+    pub fn plugin(id: &str) -> Island {
+        // Kept for good, once each: there are only ever as many as plugins were installed.
+        static NAMES: std::sync::Mutex<std::collections::BTreeSet<&'static str>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let key = format!("{PLUGIN}{id}");
+        let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = names.get(key.as_str()) {
+            return Island::Plugin(n);
+        }
+        let n: &'static str = Box::leak(key.into_boxed_str());
+        names.insert(n);
+        Island::Plugin(n)
+    }
+    /// The plugin whose island this is.
+    pub fn plugin_id(self) -> Option<&'static str> {
+        match self {
+            Island::Plugin(k) => k.strip_prefix(PLUGIN),
+            _ => None,
+        }
+    }
+    pub fn from_key(s: &str) -> Option<Island> {
+        match s.strip_prefix(PLUGIN) {
+            Some(id) => (!id.is_empty()).then(|| Island::plugin(id)),
+            None => Island::ALL.iter().copied().find(|i| i.key() == s),
+        }
+    }
+    /// The name it has in `bar.sizes`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Island::Status => "status",
+            Island::Pill => "pill",
+            Island::Apps => "apps",
+            Island::Memory => "memory",
+            Island::Cpu => "cpu",
+            Island::Disk => "disk",
+            Island::Network => "network",
+            Island::Ai => "ai",
+            Island::Github => "github",
+            Island::ScreenTime => "screen-time",
+            Island::Wallpaper => "wallpaper",
+            Island::Plugin(k) => k,
+        }
+    }
     pub const ALL: &'static [Island] =
         &[Island::Status, Island::Pill, Island::Apps, Island::Memory, Island::Cpu, Island::Disk, Island::Network, Island::Ai, Island::Github, Island::ScreenTime, Island::Wallpaper];
     /// The pill and the apps are the bar itself; the rest can be switched off.
@@ -119,6 +189,29 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub dock: Dock,
+    pub plugins: Plugins,
+}
+
+/// The shelf of `BarStyle::Dock`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dock {
+    /// Icon size at rest, 24 – 128.
+    pub tile: u32,
+    /// Icon size right under the pointer, 24 – 160.
+    pub magnified: u32,
+    pub magnification: bool,
+    /// Icons bounce while what they start is on its way.
+    pub bounce: bool,
+    /// Folders after the separator, opened with a click.
+    pub folders: Vec<String>,
+    pub trash: bool,
+}
+impl Default for Dock {
+    fn default() -> Self {
+        Self { tile: 56, magnified: 100, magnification: true, bounce: true, folders: vec![], trash: true }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -154,14 +247,42 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    /// Everything on the bar at once, 0.5 – 2.5, on top of `general.size`.
+    pub scale: f32,
+    /// Those of `Theme::Custom`, and the last ones put together by hand, to come back to.
+    pub colours: Colours,
+    pub mine: Colours,
+}
+
+/// Colours of one's own, each `#rrggbb`; an empty one follows the desktop.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Colours {
+    pub bubble: String,
+    pub text: String,
+    pub accent: String,
+    pub edge: String,
+    pub trim: Trim,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
+    pub style: BarStyle,
+    /// Space between the islands, 0 – 64.
+    pub gap: f32,
+    /// Each island's own size, by name (`cpu`, `pill`, …), 0.5 – 2.5; missing ones are 1.
+    pub sizes: BTreeMap<String, f32>,
+    /// The outline of every island, and of those that have their own, by name.
+    pub shape: Form,
+    pub shapes: BTreeMap<String, Form>,
+    /// How much of a corner is rounded or cut away, where the shape leaves that open: 0.1 – 1, of half the height.
+    pub corner: f32,
     pub edge: Edge,
     pub order: Vec<Island>,
     pub all_screens: bool,
+    /// Only on these, by connector (`DP-1`). Empty leaves it to `all_screens`.
+    pub screens: Vec<String>,
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
@@ -172,6 +293,15 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// Plugins drawn inside another island instead of one of their own: the plugin's id and the island's name.
+    pub inside: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plugins {
+    /// Lists of plugins others publish, besides those that ship with the bar: https addresses of an `index.json`.
+    pub lists: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -277,6 +407,9 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            scale: 1.0,
+            colours: Colours::default(),
+            mine: Colours::default(),
         }
     }
 }
@@ -284,9 +417,16 @@ impl Default for Bar {
     fn default() -> Self {
         use Island::*;
         Self {
+            style: BarStyle::Islands,
+            gap: 8.0,
+            sizes: BTreeMap::new(),
+            shape: Form::Pill,
+            shapes: BTreeMap::new(),
+            corner: 0.6,
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
+            screens: vec![],
             hide: Hide::Never,
             reserve_space: true,
             magnify: true,
@@ -295,6 +435,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            inside: BTreeMap::new(),
         }
     }
 }
@@ -374,6 +515,8 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            dock: section(&t, "dock"),
+            plugins: section(&t, "plugins"),
         };
         c.repair();
         c
@@ -390,6 +533,20 @@ impl Config {
         if !self.look.accent.is_empty() && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        for set in [&mut self.look.colours, &mut self.look.mine] {
+            for c in [&mut set.bubble, &mut set.text, &mut set.accent, &mut set.edge] {
+                *c = Color::parse(c).map(Color::hex).unwrap_or_default();
+            }
+        }
+        self.bar.gap = if self.bar.gap.is_finite() { self.bar.gap.clamp(0.0, 64.0) } else { 8.0 };
+        self.bar.corner = if self.bar.corner.is_finite() { self.bar.corner.clamp(0.1, 1.0) } else { 0.6 };
+        self.bar.sizes.retain(|_, v| v.is_finite());
+        for v in self.bar.sizes.values_mut() {
+            *v = v.clamp(0.5, 2.5);
+        }
+        self.look.scale = if self.look.scale.is_finite() { self.look.scale.clamp(0.5, 2.5) } else { 1.0 };
+        self.dock.tile = self.dock.tile.clamp(24, 128);
+        self.dock.magnified = self.dock.magnified.clamp(24, 160);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
@@ -426,6 +583,31 @@ mod tests {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn plugins_have_a_place_in_the_order() {
+        let c = Config::parse("[bar]\norder = [\"plugin:discord\", \"cpu\"]\n[bar.inside]\nweather = \"status\"\n[bar.sizes]\n\"plugin:discord\" = 1.2\n");
+        assert!(c.bar.order.contains(&Island::plugin("discord")) && c.bar.order.contains(&Island::Cpu));
+        assert_eq!(Island::plugin("discord").plugin_id(), Some("discord"));
+        assert_eq!(c.bar.sizes[Island::plugin("discord").key()], 1.2);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        for i in Island::ALL {
+            assert_eq!(Island::from_key(i.key()), Some(*i));
+        }
+    }
+    #[test]
+    fn bubbles_have_shapes() {
+        let c = Config::parse("[bar]\nshape = \"hexagon\"\ncorner = 7.0\n[bar.shapes]\ncpu = \"leaf\"\n");
+        assert_eq!((c.bar.shape, c.bar.shapes["cpu"], c.bar.corner), (Form::Hexagon, Form::Leaf, 1.0));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\n");
+        assert_eq!((c.bar.shape, c.bar.gap), (Form::Pill, 3.0));
+    }
+    #[test]
+    fn a_theme_of_ones_own() {
+        let c = Config::parse("[look]\ntheme = \"custom\"\n[look.colours]\nbubble = \"#1E1E2E\"\ntext = \"blue\"\n");
+        assert_eq!((c.look.theme, c.look.colours.bubble.as_str(), c.look.colours.text.as_str()), (Theme::Custom, "#1e1e2e", ""));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

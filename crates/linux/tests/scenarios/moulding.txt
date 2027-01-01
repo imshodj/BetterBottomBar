@@ -1,0 +1,11 @@
+run magick -size 200x200 gradient:orange-blue $OUT/cover.png
+run python3 $TESTS/fake-player.py $OUT/cover.png >$OUT/player.log 2>&1 &
+run $BIN --theme guild-hall >/dev/null
+sleep 1500
+shot hall
+glide 1280 1400 200
+down 3
+sleep 40
+up 3
+sleep 700
+shot menu

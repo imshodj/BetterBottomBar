@@ -1,0 +1,23 @@
+id = "batteries"
+name = "Batteries"
+version = "1.0.0"
+api = 1
+author = "BetterBottomBar"
+description = "How full your mouse, keyboard, headset, controller or laptop is, and a word when one runs low."
+icon = "battery-70"
+
+[permissions]
+battery = true
+notify = true
+
+[[settings]]
+key = "asleep"
+label = "Show devices that are asleep"
+type = "switch"
+default = true
+
+[[settings]]
+key = "low"
+label = "Warn below (%)"
+type = "number"
+default = 15

@@ -1,0 +1,28 @@
+# Alt turns Close into Force quit and back; a stopped calculator can only be forced
+run kcalc & echo $! > $OUT/pid
+sleep 2500
+run sh -c 'kill -STOP $(cat $OUT/pid)'
+glide 1316 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+shot plain
+keydown 56
+sleep 300
+shot alt
+keyup 56
+sleep 300
+shot back
+keydown 56
+sleep 300
+glide 1316 965 120
+sleep 200
+shot aim
+down 1
+up 1
+keyup 56
+sleep 900
+shot gone
+run sh -c 'kill -0 $(cat $OUT/pid) 2>/dev/null && echo alive > $OUT/said || echo ended > $OUT/said'

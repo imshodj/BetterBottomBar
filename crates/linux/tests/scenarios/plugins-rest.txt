@@ -1,0 +1,3 @@
+glide 846 1050 200
+sleep 1500
+shot rest

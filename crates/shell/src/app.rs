@@ -1011,7 +1011,7 @@ impl App {
         let dark = match cfg.look.theme {
             Theme::Dark => true,
             Theme::Light => false,
-            Theme::Auto => sys.dark,
+            Theme::Auto | Theme::Custom => sys.dark,
         };
         let accent = Color::parse(&cfg.look.accent).unwrap_or(self.st.accent);
         self.motion = Motion {

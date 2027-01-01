@@ -1,0 +1,18 @@
+[package]
+name = "bbb-plugins"
+description = "BetterBottomBar's plugins: a sandbox to run them in, what each may do, and the marketplace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+rquickjs = "0.15"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+toml.workspace = true
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+url = "2.5"

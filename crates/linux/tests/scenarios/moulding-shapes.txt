@@ -1,0 +1,25 @@
+run qml6 $TESTS/board.qml >$OUT/qml.log 2>&1 &
+sleep 1800
+run $BIN --theme guild-hall --shape pill >/dev/null
+sleep 800
+shot pill
+run $BIN --theme guild-hall --shape ticket >/dev/null
+sleep 800
+shot ticket
+run $BIN --theme guild-hall --shape hexagon >/dev/null
+sleep 800
+shot hexagon
+run $BIN --theme guild-hall --shape slanted >/dev/null
+sleep 800
+shot slanted
+run $BIN --theme guild-hall --shape cut >/dev/null
+sleep 800
+shot cut
+run $BIN --theme guild-hall --shape tab >/dev/null
+sleep 800
+shot tab
+run $BIN --style dock >/dev/null
+sleep 900
+glide 960 1040 200
+sleep 600
+shot dock

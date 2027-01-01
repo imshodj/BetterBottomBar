@@ -1,0 +1,13 @@
+glide 1316 1050 200
+down 1
+up 1
+sleep 3000
+shot launched
+down 1
+up 1
+sleep 900
+shot minimised
+down 1
+up 1
+sleep 900
+shot restored

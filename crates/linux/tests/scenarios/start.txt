@@ -1,0 +1,5 @@
+glide 1273 1050 200
+down 3
+up 3
+sleep 700
+shot power

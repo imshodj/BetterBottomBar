@@ -1,0 +1,57 @@
+sleep 1500
+glide 777 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+shot menu
+glide 777 973 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot page
+glide 800 880 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot place
+glide 800 740 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot own
+glide 800 824 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot cpu
+glide 800 1001 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+glide 800 973 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot remove
+glide 800 1001 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 900
+shot removed
+run ls $XDG_DATA_HOME/betterbottombar/plugins > $OUT/files; cat $XDG_CONFIG_HOME/betterbottombar/plugins.json >> $OUT/files

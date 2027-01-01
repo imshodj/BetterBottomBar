@@ -1,0 +1,17 @@
+sleep 1500
+run echo "bar.show([{ icon: 'star', text: 'changed' }])" > $XDG_DATA_HOME/betterbottombar/plugins/batteries/main.js
+sleep 1200
+shot changed
+run echo 'nope(' > $XDG_DATA_HOME/betterbottombar/plugins/batteries/main.js
+sleep 1200
+shot broken
+run sed -i 's/^battery = true/run = ["*"]/' $XDG_DATA_HOME/betterbottombar/plugins/batteries/plugin.toml
+sleep 1200
+shot wants
+glide 800 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+shot menu

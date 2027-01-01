@@ -1,0 +1,13 @@
+glide 1316 1050 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 2600
+glide 1316 1050 120
+sleep 60
+down 2
+sleep 40
+up 2
+sleep 2600
+shot two

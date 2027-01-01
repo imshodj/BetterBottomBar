@@ -1,0 +1,8 @@
+sleep 1500
+glide 1725 1050 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot after

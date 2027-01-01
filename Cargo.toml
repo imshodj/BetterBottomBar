@@ -10,6 +10,7 @@ license = "GPL-3.0-only"
 authors = ["Smooth contributors"]
 
 [workspace.dependencies]
+bbb-plugins = { path = "crates/plugins" }
 smooth-shapes = { path = "crates/shapes" }
 smooth-core = { path = "crates/core" }
 smooth-motion = { path = "crates/motion" }

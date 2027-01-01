@@ -1,0 +1,130 @@
+run bash $TESTS/mem.sh start
+run $BIN --scale 0.9 >/dev/null
+sleep 350
+run $BIN --scale 1.0 >/dev/null
+sleep 350
+run $BIN --scale 1.1 >/dev/null
+sleep 350
+run $BIN --scale 1.2 >/dev/null
+sleep 350
+run bash $TESTS/mem.sh scale1
+run $BIN --scale 0.9 >/dev/null
+sleep 350
+run $BIN --scale 1.0 >/dev/null
+sleep 350
+run $BIN --scale 1.1 >/dev/null
+sleep 350
+run $BIN --scale 1.2 >/dev/null
+sleep 350
+run bash $TESTS/mem.sh scale2
+run $BIN --scale 0.9 >/dev/null
+sleep 350
+run $BIN --scale 1.0 >/dev/null
+sleep 350
+run $BIN --scale 1.1 >/dev/null
+sleep 350
+run $BIN --scale 1.2 >/dev/null
+sleep 350
+run bash $TESTS/mem.sh scale3
+run $BIN --scale 0.9 >/dev/null
+sleep 350
+run $BIN --scale 1.0 >/dev/null
+sleep 350
+run $BIN --scale 1.1 >/dev/null
+sleep 350
+run $BIN --scale 1.2 >/dev/null
+sleep 350
+run bash $TESTS/mem.sh scale4
+run $BIN --shape hexagon >/dev/null
+sleep 350
+run $BIN --shape ticket >/dev/null
+sleep 350
+run $BIN --shape slanted >/dev/null
+sleep 350
+run $BIN --shape leaf >/dev/null
+sleep 350
+run bash $TESTS/mem.sh shape1
+run $BIN --shape hexagon >/dev/null
+sleep 350
+run $BIN --shape ticket >/dev/null
+sleep 350
+run $BIN --shape slanted >/dev/null
+sleep 350
+run $BIN --shape leaf >/dev/null
+sleep 350
+run bash $TESTS/mem.sh shape2
+glide 1000 1050 100
+sleep 60
+glide 1060 1050 100
+sleep 60
+glide 1120 1050 100
+sleep 60
+glide 1170 1050 100
+sleep 60
+glide 1085 1050 100
+sleep 60
+glide 1030 1050 100
+sleep 60
+run bash $TESTS/mem.sh hover1
+glide 1000 1050 100
+sleep 60
+glide 1060 1050 100
+sleep 60
+glide 1120 1050 100
+sleep 60
+glide 1170 1050 100
+sleep 60
+glide 1085 1050 100
+sleep 60
+glide 1030 1050 100
+sleep 60
+run bash $TESTS/mem.sh hover2
+glide 1000 1050 100
+sleep 60
+glide 1060 1050 100
+sleep 60
+glide 1120 1050 100
+sleep 60
+glide 1170 1050 100
+sleep 60
+glide 1085 1050 100
+sleep 60
+glide 1030 1050 100
+sleep 60
+run bash $TESTS/mem.sh hover3
+glide 517 1050 50
+down 3
+sleep 40
+up 3
+sleep 350
+key 1
+sleep 200
+glide 300 500 50
+down 1
+up 1
+sleep 200
+run bash $TESTS/mem.sh menu1
+glide 517 1050 50
+down 3
+sleep 40
+up 3
+sleep 350
+key 1
+sleep 200
+glide 300 500 50
+down 1
+up 1
+sleep 200
+run bash $TESTS/mem.sh menu2
+glide 517 1050 50
+down 3
+sleep 40
+up 3
+sleep 350
+key 1
+sleep 200
+glide 300 500 50
+down 1
+up 1
+sleep 200
+run bash $TESTS/mem.sh menu3

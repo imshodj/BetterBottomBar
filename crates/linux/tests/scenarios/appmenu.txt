@@ -1,0 +1,14 @@
+glide 1316 1050 200
+down 1
+up 1
+sleep 2800
+down 3
+up 3
+sleep 700
+shot menu
+move 700 300
+sleep 100
+down 1
+up 1
+sleep 500
+shot dismissed

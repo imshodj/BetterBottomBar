@@ -1,0 +1,51 @@
+glide 517 1050 200
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+shot settings
+glide 640 853 120
+down 1
+sleep 40
+up 1
+sleep 700
+shot page
+glide 480 632 120
+down 1
+sleep 40
+up 1
+sleep 700
+shot dracula
+glide 480 852 120
+down 1
+sleep 40
+up 1
+sleep 700
+shot orange
+run cp $XDG_CONFIG_HOME/betterbottombar/config.toml $OUT/after.toml
+glide 517 1050 200
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+glide 640 853 120
+down 1
+sleep 40
+up 1
+sleep 700
+shot mine
+glide 480 548 120
+down 1
+sleep 40
+up 1
+sleep 700
+shot mine2
+glide 593 937 120
+down 1
+sleep 40
+up 1
+sleep 700
+shot framed
+run cp $XDG_CONFIG_HOME/betterbottombar/config.toml $OUT/framed.toml

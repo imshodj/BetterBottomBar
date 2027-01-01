@@ -1,0 +1,9 @@
+glide 918 1050 100
+sleep 100
+shot cursor
+down 1
+glide 938 1050 250
+up 1
+sleep 500
+shot wider
+run cp $XDG_CONFIG_HOME/betterbottombar/config.toml $OUT/after.toml

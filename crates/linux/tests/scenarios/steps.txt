@@ -1,0 +1,45 @@
+glide 846 1050 120
+sleep 60
+down 3
+sleep 40
+up 3
+sleep 600
+glide 957 525 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 450
+glide 957 525 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 450
+glide 957 553 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 450
+glide 957 581 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 450
+glide 760 773 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 450
+shot open
+run cp $XDG_CONFIG_HOME/betterbottombar/config.toml $OUT/after.toml
+glide 300 300 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 450
+shot closed

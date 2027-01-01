@@ -1,0 +1,11 @@
+# SEED=tests/seed-slow.sh SLOW=60: a window that never comes; it gives up after 12 bounces
+glide 1316 1050 200
+sleep 300
+down 1
+up 1
+sleep 100
+shot up
+sleep 8300
+shot end1
+sleep 170
+shot end2

@@ -1,0 +1,8 @@
+# For W=1280 H=720 SCALE=1.25
+glide 497 683 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+shot settings

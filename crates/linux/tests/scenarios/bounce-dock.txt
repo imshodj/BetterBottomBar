@@ -1,0 +1,33 @@
+# SEED=tests/seed-slow.sh: the calculator takes SLOW seconds to open
+glide 900 1050 200
+sleep 300
+down 1
+up 1
+shot b0
+sleep 30
+shot b1
+sleep 30
+shot b2
+sleep 30
+shot b3
+sleep 30
+shot b4
+sleep 30
+shot b5
+sleep 30
+shot b6
+sleep 30
+shot b7
+sleep 30
+shot b8
+sleep 30
+shot b9
+sleep 30
+shot b10
+sleep 30
+shot b11
+sleep 30
+sleep 3500
+shot end1
+sleep 170
+shot end2

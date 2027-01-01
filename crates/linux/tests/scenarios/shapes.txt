@@ -1,0 +1,30 @@
+sleep 300
+shot pill
+run $BIN --shape rounded >/dev/null
+sleep 900
+shot rounded
+run $BIN --shape square >/dev/null
+sleep 900
+shot square
+run $BIN --shape cut >/dev/null
+sleep 900
+shot cut
+run $BIN --shape hexagon >/dev/null
+sleep 900
+shot hexagon
+run $BIN --shape slanted >/dev/null
+sleep 900
+shot slanted
+run $BIN --shape leaf >/dev/null
+sleep 900
+shot leaf
+run $BIN --shape ticket >/dev/null
+sleep 900
+shot ticket
+run $BIN --shape tab >/dev/null
+sleep 900
+shot tab
+run $BIN --shape slanted --shape cpu=leaf --shape pill=hexagon --corners 1 --gap 2 >/dev/null
+sleep 900
+shot mixed
+run cp $XDG_CONFIG_HOME/betterbottombar/config.toml $OUT/after.toml

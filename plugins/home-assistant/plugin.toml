@@ -1,0 +1,29 @@
+id = "home-assistant"
+name = "Home Assistant"
+version = "1.0.0"
+api = 1
+author = "BetterBottomBar"
+description = "Lights, switches, scenes and sensors from your Home Assistant. Click to switch, scroll to dim, right-click for more."
+icon = "home-assistant"
+
+[permissions]
+network = ["setting:url"]
+open = true
+
+[[settings]]
+key = "url"
+label = "Address"
+type = "url"
+help = "The address you open Home Assistant at, such as http://homeassistant.local:8123"
+
+[[settings]]
+key = "token"
+label = "Access token"
+type = "secret"
+help = "In Home Assistant: your profile, Security, Long-lived access tokens, Create token."
+
+[[settings]]
+key = "names"
+label = "Show names"
+type = "switch"
+default = true

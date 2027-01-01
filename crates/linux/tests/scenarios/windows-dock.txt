@@ -1,0 +1,9 @@
+run kcalc >/dev/null 2>&1 &
+run kcalc >/dev/null 2>&1 &
+sleep 2500
+glide 900 1050 200
+sleep 300
+shot without
+keydown 42
+sleep 900
+shot with

@@ -1,0 +1,7 @@
+glide 846 1050 200
+sleep 1200
+shot rest
+down 3
+up 3
+sleep 700
+shot settings

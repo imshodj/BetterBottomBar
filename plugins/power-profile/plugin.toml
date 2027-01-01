@@ -1,0 +1,16 @@
+id = "power-profile"
+name = "Power profile"
+version = "1.0.0"
+api = 1
+author = "BetterBottomBar"
+description = "Performance, balanced or power saver: see which it is and click for the next."
+icon = "speedometer"
+
+[permissions]
+power = true
+
+[[settings]]
+key = "names"
+label = "Show the name"
+type = "switch"
+default = true

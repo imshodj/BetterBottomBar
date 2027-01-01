@@ -1,0 +1,21 @@
+sleep 1500
+shot unset
+glide 1419 1050 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 2000
+shot dialog
+key 35
+key 30
+sleep 200
+key 28
+sleep 2000
+shot token
+key 46
+key 46
+key 28
+sleep 1500
+run cp $XDG_CONFIG_HOME/betterbottombar/plugins.json $OUT/state.json
+shot after

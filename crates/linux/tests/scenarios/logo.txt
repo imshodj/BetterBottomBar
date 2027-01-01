@@ -1,0 +1,42 @@
+glide 1273 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+shot start
+glide 1273 965 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+shot page
+glide 1273 872 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+shot cachy
+glide 1273 900 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+shot kde
+glide 1273 844 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+shot squares
+glide 1273 937 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 2500
+shot chooser

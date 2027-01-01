@@ -1,0 +1,28 @@
+run magick -size 200x200 gradient:orange-blue $OUT/cover.png
+run python3 $TESTS/fake-player.py $OUT/cover.png >$OUT/player.log 2>&1 &
+run qml6 $TESTS/board.qml >$OUT/qml.log 2>&1 &
+sleep 2500
+run $BIN --shape hexagon --corners 1 --gap 2 >/dev/null
+sleep 900
+shot hexagon
+run $BIN --shape slanted --corners 1 --gap 2 >/dev/null
+sleep 900
+shot slanted
+run $BIN --shape ticket --corners 1 --gap 2 >/dev/null
+sleep 900
+shot ticket
+run $BIN --shape tab --corners 1 --gap 2 >/dev/null
+sleep 900
+shot tab
+run $BIN --shape cut --corners 1 --gap 2 >/dev/null
+sleep 900
+shot cut
+run $BIN --shape leaf --corners 0.6 >/dev/null
+sleep 900
+shot leaf60
+run $BIN --shape tab --corners 0.6 >/dev/null
+sleep 900
+shot tab60
+run $BIN --shape pill --corners 0.6 >/dev/null
+sleep 900
+shot pill60

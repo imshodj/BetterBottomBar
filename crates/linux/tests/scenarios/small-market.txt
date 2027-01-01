@@ -1,0 +1,21 @@
+# For W=1280 H=720
+glide 526 690 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+shot settings
+glide 456 109 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+glide 480 576 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot market

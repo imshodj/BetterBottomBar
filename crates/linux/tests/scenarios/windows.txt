@@ -1,0 +1,35 @@
+run kcalc >/dev/null 2>&1 &
+run kcalc >/dev/null 2>&1 &
+sleep 2500
+glide 1316 1050 200
+sleep 300
+shot without
+keydown 42
+sleep 900
+shot with
+glide 1216 930 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 900
+keyup 42
+shot chosen
+glide 1316 1050 200
+keydown 42
+sleep 800
+shot again
+glide 1290 930 200
+sleep 200
+shot over
+glide 1301 881 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 1500
+shot one
+keyup 42
+glide 400 300 200
+sleep 900
+shot gone

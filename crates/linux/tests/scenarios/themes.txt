@@ -1,0 +1,31 @@
+run qml6 $TESTS/board.qml >$OUT/qml.log 2>&1 &
+sleep 2000
+run $BIN --theme nord >/dev/null
+sleep 800
+shot nord
+run $BIN --theme dracula >/dev/null
+sleep 800
+shot dracula
+run $BIN --theme gruvbox >/dev/null
+sleep 800
+shot gruvbox
+run $BIN --theme rose-pine >/dev/null
+sleep 800
+shot rose-pine
+run $BIN --theme solarized-light >/dev/null
+sleep 800
+shot solarized-light
+run $BIN --style dock >/dev/null
+sleep 900
+glide 960 1040 200
+sleep 600
+shot dock
+run $BIN --style islands --colour bubble=#ffffff --colour text=#fefefe >/dev/null
+sleep 900
+glide 517 1050 200
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 600
+shot unreadable

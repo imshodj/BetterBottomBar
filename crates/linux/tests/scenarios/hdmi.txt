@@ -1,0 +1,7 @@
+glide 1120 680 120
+sleep 60
+down 3
+sleep 40
+up 3
+sleep 700
+shot fits

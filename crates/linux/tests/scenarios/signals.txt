@@ -1,0 +1,9 @@
+# What the bar starts can be asked to end
+glide 1316 1050 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 600
+sleep 2500
+run grep -H SigBlk /proc/$(pgrep -n kcalc)/status /proc/$(pgrep -n pactl)/status > $OUT/said

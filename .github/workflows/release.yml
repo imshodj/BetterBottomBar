@@ -8,6 +8,8 @@ permissions:
 
 jobs:
   release:
+    # Releases of the Windows program are made where Smooth lives.
+    if: github.repository == 'fursonek/smooth'
     runs-on: windows-latest
     defaults:
       run:

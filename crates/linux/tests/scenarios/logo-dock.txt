@@ -1,0 +1,21 @@
+glide 868 1050 120
+sleep 80
+down 3
+sleep 40
+up 3
+sleep 700
+shot start
+glide 868 956 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot page
+glide 868 863 120
+sleep 80
+down 1
+sleep 40
+up 1
+sleep 700
+shot cachy

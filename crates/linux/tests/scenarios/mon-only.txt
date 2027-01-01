@@ -1,0 +1,28 @@
+glide 846 1050 120
+sleep 60
+down 3
+sleep 40
+up 3
+sleep 600
+glide 760 918 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 600
+glide 760 965 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 600
+shot only
+run echo "only: $(grep -A3 '^screens' $XDG_CONFIG_HOME/betterbottombar/config.toml | tr -d '\n')" >> $OUT/said
+glide 760 937 120
+sleep 60
+down 1
+sleep 40
+up 1
+sleep 600
+shot all
+run echo "all: $(grep -A3 '^screens' $XDG_CONFIG_HOME/betterbottombar/config.toml | tr -d '\n')" >> $OUT/said

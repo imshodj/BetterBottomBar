@@ -1,0 +1,9 @@
+run $BIN --monitors Virtual-1 >/dev/null
+sleep 900
+shot chosen
+run timeout 5 kscreen-doctor output.Virtual-1.disable > $OUT/ks 2>&1
+sleep 1500
+shot unplugged
+run timeout 5 kscreen-doctor output.Virtual-1.enable >> $OUT/ks 2>&1
+sleep 1800
+shot back
