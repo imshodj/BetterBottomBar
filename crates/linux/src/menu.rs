@@ -6,7 +6,7 @@ use crate::paint::{Fonts, Painter};
 use crate::theme::Part;
 use crate::trim::Trim;
 use bbb_core::color::{Color, Palette};
-use bbb_core::config::{BarStyle, Colours, Form, Island, Theme};
+use bbb_core::config::{BarStyle, Colours, Form, Island, Rgb, Theme};
 use bbb_core::{rect, Rect};
 use smithay_client_toolkit::shell::xdg::popup::Popup;
 use smithay_client_toolkit::shm::slot::SlotPool;
@@ -113,6 +113,11 @@ pub enum Item {
         check: Option<bool>,
         act: Do,
         keep: bool,
+    },
+    /// A row in running rainbow light.
+    Lit {
+        label: String,
+        act: Do,
     },
     /// A value with a button on either side of it.
     Step {
@@ -258,6 +263,10 @@ pub struct Menu {
     pub opened: Instant,
     pub configured: bool,
     pub dirty: bool,
+    /// The menu without its running light, while nothing but that changes.
+    pub still: Option<tiny_skia::Pixmap>,
+    /// When that light was last painted.
+    pub lit: Instant,
     /// Which island it was opened on, so its settings can be rebuilt in place.
     pub island: Option<Island>,
     pub page: Page,
@@ -274,7 +283,7 @@ pub fn measure(items: &[Item], fonts: &mut Fonts) -> (f32, f32) {
                 h += HEAD;
             }
             Item::Line => h += LINE,
-            Item::Row { label, .. } => {
+            Item::Row { label, .. } | Item::Lit { label, .. } => {
                 w = w.max(fonts.measure(label, 13.0, 400).0 + 64.0);
                 h += ROW;
             }
@@ -332,6 +341,10 @@ pub fn layout(items: &[Item], w: f32, fonts: &mut Fonts) -> Vec<Zone> {
                 out.push(Zone { r: rect(PAD, y, w - PAD * 2.0, ROW), act: act.clone(), keep: *keep });
                 y += ROW;
             }
+            Item::Lit { act, .. } => {
+                out.push(Zone { r: rect(PAD, y, w - PAD * 2.0, ROW), act: act.clone(), keep: false });
+                y += ROW;
+            }
             Item::Dots { act, keep, .. } => {
                 out.push(Zone { r: rect(PAD, y, w - PAD * 2.0, ROW), act: act.clone(), keep: *keep });
                 y += ROW;
@@ -371,6 +384,33 @@ pub fn layout(items: &[Item], w: f32, fonts: &mut Fonts) -> Vec<Zone> {
     out
 }
 
+/// The rows that are lit, on top of what `paint` made. `phase` is how far the light has run, in turns.
+pub fn paint_lit(p: &mut Painter, m: &Menu, pal: &Palette, phase: f32) {
+    let mut y = PAD;
+    for i in &m.items {
+        if let Item::Lit { label, .. } = i {
+            let r = rect(PAD, y, m.size.0 - PAD * 2.0, ROW);
+            let hover = m.hover.and_then(|n| m.zones.get(n)).is_some_and(|z| (z.r.y - y).abs() < 0.5);
+            let edge = rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0);
+            p.rainbow(edge, 7.5, phase, if hover { 0.34 } else { 0.18 });
+            p.edge_lights(edge, 7.5.into(), phase, Rgb::Rainbow, 1.5, pal.rim, pal.accent, &[]);
+            p.text(label, rect(r.x + 32.0, r.y, r.w - 40.0, r.h), 13.0, 500, pal.text, 0.0);
+        }
+        y += height(i);
+    }
+}
+
+/// How much room an item takes from top to bottom.
+fn height(i: &Item) -> f32 {
+    match i {
+        Item::Head(_) => HEAD,
+        Item::Line => LINE,
+        Item::Note(..) => NOTE,
+        Item::Card { text, .. } => card_h(text),
+        _ => ROW,
+    }
+}
+
 pub fn paint(p: &mut Painter, m: &Menu, pal: &Palette, trim: Option<Trim>) {
     let (w, h) = m.size;
     let tint = |c: bbb_core::color::Color| c.alpha((c.a + 0.12).min(0.97));
@@ -402,6 +442,10 @@ pub fn paint(p: &mut Painter, m: &Menu, pal: &Palette, trim: Option<Trim>) {
                     p.glyph(CHECK, rect(r.x + 6.0, r.y, 22.0, r.h), 15.0, pal.accent);
                 }
                 p.text(label, words, 13.0, 400, pal.text, 0.0);
+            }
+            // Left to `paint_lit`, which comes back for it again and again.
+            Item::Lit { .. } => {
+                zones.next();
             }
             Item::Dots { label, of, value, on, .. } => {
                 zones.next();

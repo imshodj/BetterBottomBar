@@ -1997,7 +1997,7 @@ fn main() {
         let wait = if app.moving(Instant::now()) || app.panel_moving(Instant::now()) {
             Some(Duration::from_millis(4))
         } else {
-            [app.preview_due(), app.lights_due(Instant::now())].into_iter().flatten().min()
+            [app.preview_due(), app.lights_due(Instant::now()), app.menu_due(Instant::now())].into_iter().flatten().min()
         };
         if app.restart {
             app.exit = true;

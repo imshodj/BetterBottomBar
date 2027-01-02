@@ -335,6 +335,17 @@ impl<'a> Painter<'a> {
         }
     }
 
+    /// The rainbow from left to right, as far along as `phase` says, for a light behind something.
+    pub fn rainbow(&mut self, r: Rect, radius: f32, phase: f32, alpha: f32) {
+        let pr = self.px(r);
+        let stops = (0..=12).map(|n| n as f32 / 12.0).map(|t| GradientStop::new(t, skia(Color::from_hsl((t + phase).rem_euclid(1.0) * 360.0, 0.85, 0.58).alpha(alpha)))).collect();
+        let shader = LinearGradient::new(Point::from_xy(pr.x, pr.y), Point::from_xy(pr.right(), pr.y), stops, tiny_skia::SpreadMode::Pad, Transform::identity());
+        if let (Some(path), Some(shader)) = (rrect(pr, radius * self.k), shader) {
+            let paint = Paint { shader, anti_alias: true, ..Default::default() };
+            self.pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+
     /// Colour that runs around an outline. The glass under it stays as it was cached.
     /// `phase` is how far the lights have moved, in turns. `rest` is the edge colour, `lit` the accent.
     /// `heat` is the Fire 2012 strip, empty for every other pattern.
@@ -407,6 +418,10 @@ impl<'a> Painter<'a> {
             let c = rim_tone(mode, along, drift, slot, phase, tick, rest, lit, heat, &spark, &hue);
             let mut pb = PathBuilder::new();
             pb.move_to(x0, y0);
+            // Through every corner on the way, or a tight curve would be cut short.
+            for n in len.partition_point(|x| *x <= d)..len.partition_point(|x| *x < e).min(pts.len()) {
+                pb.line_to(pts[n].0, pts[n].1);
+            }
             pb.line_to(x1, y1);
             if let Some(path) = pb.finish() {
                 self.pm.stroke_path(&path, &paint(c), &stroke, Transform::identity(), None);

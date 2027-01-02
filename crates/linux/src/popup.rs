@@ -458,7 +458,7 @@ impl App {
         let theme = |n: &str, t| (n.to_string(), c.look.theme == t, Do::Theme(t));
         v.push(Item::Choice { label: "Colours".into(), of: vec![theme("Plasma", Theme::Auto), theme("Dark", Theme::Dark), theme("Light", Theme::Light), theme("Custom…", Theme::Custom)] });
         if islands {
-            v.push(go("Edge lights…", Page::Lights));
+            v.push(Item::Lit { label: "Edge lights…".into(), act: Do::Go(Page::Lights) });
         }
         v.push(check("Icons grow under the pointer", if islands { c.bar.magnify } else { c.dock.magnification }, Do::Magnify));
         if islands && c.bar.magnify {
@@ -559,7 +559,24 @@ impl App {
         popup.wl_surface().commit();
         let zones = menu::layout(&items, size.0, &mut self.fonts);
         self.last_menu_at = Some((oi, at, serial));
-        self.menu = Some(Menu { popup, effect, items, zones, size, scale: o.scale, zoom: mz, pool: None, hover: None, opened: Instant::now(), configured: false, dirty: true, island, page });
+        self.menu = Some(Menu {
+            popup,
+            effect,
+            items,
+            zones,
+            size,
+            scale: o.scale,
+            zoom: mz,
+            pool: None,
+            hover: None,
+            opened: Instant::now(),
+            configured: false,
+            dirty: true,
+            still: None,
+            lit: Instant::now(),
+            island,
+            page,
+        });
         self.hover_to(None);
     }
 
@@ -618,16 +635,31 @@ impl App {
 
     pub fn draw_menu(&mut self) {
         let Some(m) = &mut self.menu else { return };
-        if !m.configured || !m.dirty {
+        let now = Instant::now();
+        let lit = m.items.iter().any(|i| matches!(i, Item::Lit { .. }));
+        let run = lit && !self.motion.reduced;
+        if !m.configured || !(m.dirty || run && now.duration_since(m.lit) >= crate::LIGHT) {
             return;
         }
         let k = m.scale as f32 * m.zoom;
         let (pw, ph) = ((m.size.0 * m.zoom).ceil() as u32 * m.scale as u32, (m.size.1 * m.zoom).ceil() as u32 * m.scale as u32);
-        let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
-        {
+        let pal = theme::readable(self.pal);
+        let still = m.still.take().filter(|s| !m.dirty && (s.width(), s.height()) == (pw.max(1), ph.max(1)));
+        let mut pm = if let Some(s) = still {
+            s
+        } else {
+            let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
             let mut p = crate::paint::Painter { pm: &mut pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
-            menu::paint(&mut p, m, &theme::readable(self.pal), theme::trim(&self.cfg, 0.92));
+            menu::paint(&mut p, m, &pal, theme::trim(&self.cfg, 0.92));
+            pm
+        };
+        if lit {
+            m.still = run.then(|| pm.clone());
+            let phase = if run { now.duration_since(self.lit).as_secs_f32() * 0.18 } else { 0.0 };
+            let mut p = crate::paint::Painter { pm: &mut pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
+            menu::paint_lit(&mut p, m, &pal, phase);
         }
+        m.lit = now;
         let pool = m.pool.get_or_insert_with(|| SlotPool::new((pw * ph * 4) as usize, &self.shm).expect("shared memory"));
         let Ok((buffer, canvas)) = pool.create_buffer(pw as i32, ph as i32, pw as i32 * 4, wl_shm::Format::Argb8888) else { return };
         for (d, s) in canvas.chunks_exact_mut(4).zip(pm.data().chunks_exact(4)) {
@@ -654,6 +686,12 @@ impl App {
         let _ = buffer.attach_to(surf);
         surf.commit();
         m.dirty = false;
+    }
+
+    /// How long until the light that runs in an open menu is due again.
+    pub fn menu_due(&self, now: Instant) -> Option<std::time::Duration> {
+        let m = self.menu.as_ref().filter(|m| m.configured && !self.motion.reduced && m.items.iter().any(|i| matches!(i, Item::Lit { .. })))?;
+        Some(crate::LIGHT.saturating_sub(now.duration_since(m.lit)))
     }
 
     /// The pointer over the menu: which row is lit, and a click on it.
