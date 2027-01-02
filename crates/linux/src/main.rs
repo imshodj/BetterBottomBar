@@ -62,6 +62,8 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
+/// Edge lights move this often, and no more: a screen of 240 Hz would have them cost eight times as much.
+const LIGHT: Duration = Duration::from_millis(33);
 
 /// One screen's bar.
 struct Out {
@@ -77,6 +79,26 @@ struct Out {
     waiting: bool,
     spots: Vec<Spot>,
     shape: Shape,
+    /// The bar without its edge lights, while nothing but those changes.
+    still: Option<Still>,
+    /// When the edge lights were last painted.
+    lit: Instant,
+}
+
+/// A painted bar and where its edge lights go.
+struct Still {
+    pm: Pixmap,
+    rims: Vec<Rim>,
+}
+
+/// One island's edge, for the lights that run around it.
+struct Rim {
+    island: Island,
+    r: Rect,
+    form: outline::Outline,
+    wide: f32,
+    /// How far along the bar it is, so neighbours are not in step.
+    ahead: f32,
 }
 
 pub struct App {
@@ -126,6 +148,8 @@ pub struct App {
     reorder: Option<(Island, Vec<(Island, f32)>)>,
     /// Fire 2012 heat along each island, kept from one frame to the next.
     heats: HashMap<Island, Vec<u8>>,
+    /// How many steps that fire has burnt.
+    burnt: u32,
     enter_serial: u32,
     cursor_now: Option<Cursor>,
     dock_pointer: f32,
@@ -327,7 +351,22 @@ impl App {
         layer.wl_surface().set_buffer_scale(scale);
         let effect = self.effects.as_ref().map(|m| m.get_background_effect(layer.wl_surface(), qh, Fx));
         layer.commit();
-        self.outs.push(Out { output, layer, pool: None, effect, w: 0, h: 0, scale, configured: false, dirty: true, waiting: false, spots: vec![], shape: Shape::default() });
+        self.outs.push(Out {
+            output,
+            layer,
+            pool: None,
+            effect,
+            w: 0,
+            h: 0,
+            scale,
+            configured: false,
+            dirty: true,
+            waiting: false,
+            spots: vec![],
+            shape: Shape::default(),
+            still: None,
+            lit: Instant::now(),
+        });
     }
 
     fn view_tasks(&self) -> Vec<Task> {
@@ -456,10 +495,54 @@ impl App {
     }
 
     fn moving(&self, now: Instant) -> bool {
-        self.anims.values().any(|a| !a.settled(now))
-            || self.widths.values().any(|a| !a.settled(now))
-            || (self.bounces() && !self.starting.is_empty())
-            || (self.cfg.bar.style == BarStyle::Islands && self.cfg.look.edge_lights != Rgb::Off && !self.motion.reduced)
+        self.anims.values().any(|a| !a.settled(now)) || self.widths.values().any(|a| !a.settled(now)) || (self.bounces() && !self.starting.is_empty())
+    }
+
+    /// Whether lights run around the islands, and have to be painted again and again.
+    fn lights_run(&self) -> bool {
+        self.cfg.bar.style == BarStyle::Islands && self.cfg.look.edge_lights != Rgb::Off && !self.motion.reduced
+    }
+
+    /// How long until a screen that can be drawn on is due its next light. One that is covered or off is
+    /// not waited for: its frame callback comes once it shows again.
+    fn lights_due(&self, now: Instant) -> Option<Duration> {
+        if !self.lights_run() {
+            return None;
+        }
+        self.outs.iter().filter(|o| o.configured && !o.waiting).map(|o| LIGHT.saturating_sub(now.duration_since(o.lit))).min()
+    }
+
+    /// Lets the fire burn on to where it is by now.
+    fn burn(&mut self, now: Instant) {
+        if self.cfg.look.edge_lights != Rgb::Fire {
+            self.heats.clear();
+            self.burnt = 0;
+            return;
+        }
+        let due = (now.duration_since(self.lit).as_secs_f32() * self.cfg.look.edge_speed * 30.0) as u32;
+        // After a pause it does not make up for what it missed.
+        let steps = if self.motion.reduced { 0 } else { due.wrapping_sub(self.burnt).min(6) };
+        for (n, i) in self.islands_shown().into_iter().enumerate() {
+            // A new one burns long enough to have caught.
+            let fresh = !self.heats.contains_key(&i);
+            let heat = self.heats.entry(i).or_insert_with(|| vec![0; 40]);
+            for s in 0..if fresh { 90 } else { steps } {
+                paint::step_fire(heat, due.wrapping_add(s).wrapping_mul(31).wrapping_add(n as u32 * 7919));
+            }
+        }
+        self.burnt = due;
+    }
+
+    /// The lights around every island, on top of what `pm` holds.
+    fn paint_lights(&mut self, pm: &mut Pixmap, k: f32, rims: &[Rim], now: Instant) {
+        // One lap of the rainbow every few seconds; reduced motion holds the pattern still.
+        let speed = if self.motion.reduced { 0.0 } else { self.cfg.look.edge_speed };
+        let phase = now.duration_since(self.lit).as_secs_f32() * speed * 0.18;
+        let mut p = paint::Painter { pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
+        for e in rims {
+            let heat = self.heats.get(&e.island).map(Vec::as_slice).unwrap_or(&[]);
+            p.edge_lights(e.r, e.form, phase + e.ahead, self.cfg.look.edge_lights, e.wide, self.pal.rim, self.pal.accent, heat);
+        }
     }
 
     fn bounces(&self) -> bool {
@@ -500,21 +583,16 @@ impl App {
         if self.cfg.bar.style == BarStyle::Islands {
             self.settle_app_rows();
         }
-        if self.cfg.look.edge_lights == Rgb::Fire {
-            let speed = if self.motion.reduced { 0.0 } else { self.cfg.look.edge_speed };
-            let tick = now.duration_since(self.lit).as_millis() as u32;
-            for (n, i) in self.islands_shown().into_iter().enumerate() {
-                let heat = self.heats.entry(i).or_insert_with(|| vec![0; 48]);
-                if speed > 0.0 || heat.iter().all(|h| *h == 0) {
-                    paint::step_fire(heat, speed.max(0.25), tick.wrapping_add(n as u32 * 97));
-                }
-            }
-        }
         // Anything still settling keeps its screen drawing until it has.
         for i in 0..self.outs.len() {
             let o = &self.outs[i];
-            if o.configured && !o.waiting && (o.dirty || moving) {
-                self.draw(i, qh);
+            if !o.configured || o.waiting {
+                continue;
+            }
+            if o.dirty || moving {
+                self.draw(i, qh, false);
+            } else if self.lights_run() && now.duration_since(o.lit) >= LIGHT {
+                self.draw(i, qh, true);
             }
         }
         self.draw_menu();
@@ -522,7 +600,8 @@ impl App {
         self.draw_panel();
     }
 
-    fn draw(&mut self, oi: usize, qh: &QueueHandle<Self>) {
+    /// Draws a screen's bar; with `lights` only its edge lights have moved since the last time.
+    fn draw(&mut self, oi: usize, qh: &QueueHandle<Self>, lights: bool) {
         let now = Instant::now();
         let debug = std::env::var_os("BBB_DEBUG").is_some();
         let (lw, scale) = (self.outs[oi].w as f32, self.outs[oi].scale.max(1));
@@ -532,19 +611,39 @@ impl App {
         let k = scale as f32 * z;
         let (w, h) = (lw / z, lh as f32 / z);
         let (pw, ph) = ((lw * scale as f32) as u32, lh * scale as u32);
-        let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
-        let (spots, shape) = match self.cfg.bar.style {
-            BarStyle::Dock => self.paint_dock(oi, &mut pm, k, w, h, now),
-            BarStyle::Islands => self.paint_islands(&mut pm, k, w, h, now),
+        self.burn(now);
+        let still = self.outs[oi].still.take().filter(|s| lights && (s.pm.width(), s.pm.height()) == (pw.max(1), ph.max(1)));
+        let pm = if let Some(s) = still {
+            let mut pm = s.pm.clone();
+            self.paint_lights(&mut pm, k, &s.rims, now);
+            self.outs[oi].still = Some(s);
+            pm
+        } else {
+            let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
+            let (spots, shape, rims) = match self.cfg.bar.style {
+                BarStyle::Dock => {
+                    let (spots, shape) = self.paint_dock(oi, &mut pm, k, w, h, now);
+                    (spots, shape, vec![])
+                }
+                BarStyle::Islands => self.paint_islands(&mut pm, k, w, h, now),
+            };
+            if !rims.is_empty() {
+                let bare = self.lights_run().then(|| pm.clone());
+                self.paint_lights(&mut pm, k, &rims, now);
+                self.outs[oi].still = bare.map(|pm| Still { pm, rims });
+            }
+            let o = &mut self.outs[oi];
+            if o.shape != shape {
+                set_regions(&self.compositor, o, &shape, z);
+                o.shape = shape;
+            }
+            o.spots = spots;
+            o.dirty = false;
+            pm
         };
 
         let o = &mut self.outs[oi];
-        if o.shape != shape {
-            set_regions(&self.compositor, o, &shape, z);
-            o.shape = shape;
-        }
-        o.spots = spots;
-        o.dirty = false;
+        o.lit = now;
         let pool = o.pool.get_or_insert_with(|| SlotPool::new((pw * ph * 4) as usize, &self.shm).expect("shared memory"));
         let Ok((buffer, canvas)) = pool.create_buffer(pw as i32, ph as i32, pw as i32 * 4, wl_shm::Format::Argb8888) else { return };
         to_wayland(canvas, &pm);
@@ -649,8 +748,9 @@ impl App {
         (built, sizes, slot, rows)
     }
 
-    /// The islands side by side.
-    fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape) {
+    /// The islands side by side. Their edge lights are left to paint, unless an icon has grown over them:
+    /// then they are under it already.
+    fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape, Vec<Rim>) {
         let (mut built, sizes, _, rows) = self.measure_islands(k, w);
         if rows != self.apps_rows {
             self.apps_rows = rows;
@@ -694,6 +794,7 @@ impl App {
         let mut shape = Shape::default();
         let pal = self.pal;
         let mut sprites = vec![];
+        let mut rims = vec![];
         let lifts: HashMap<String, f32> = self.starting.keys().map(|id| (id.clone(), self.bounce(id, now))).collect();
         {
             let mut p = paint::Painter { pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
@@ -732,14 +833,10 @@ impl App {
                 }
                 p.cover_at(&mut inner, r, form.scaled(sz));
                 if self.cfg.look.edge_lights != Rgb::Off {
-                    // One lap of the rainbow every few seconds; reduced motion holds the pattern still.
-                    let speed = if self.motion.reduced { 0.0 } else { self.cfg.look.edge_speed };
-                    let phase = now.duration_since(self.lit).as_secs_f32() * speed * 0.18;
                     let mould = theme::trim(&self.cfg, sz).is_some();
                     let (inset, wide) = if mould { (1.6 * sz, 2.4 * sz) } else { (0.4 * sz, 1.5 * sz) };
-                    let rim = rect(r.x + inset, r.y + inset, (r.w - 2.0 * inset).max(1.0), (r.h - 2.0 * inset).max(1.0));
-                    let heat = self.heats.get(id).map(Vec::as_slice).unwrap_or(&[]);
-                    p.edge_lights(rim, form.scaled(sz), phase + pl.x / 420.0, self.cfg.look.edge_lights, wide, pal.rim, pal.accent, heat);
+                    let edge = rect(r.x + inset, r.y + inset, (r.w - 2.0 * inset).max(1.0), (r.h - 2.0 * inset).max(1.0));
+                    rims.push(Rim { island: *id, r: edge, form: form.scaled(sz), wide, ahead: pl.x / 420.0 });
                 }
                 let at = |q: Rect| rect(pl.x + q.x * sz, y + (q.y + b.frame) * sz, q.w * sz, q.h * sz);
                 for s in &b.spots {
@@ -757,6 +854,14 @@ impl App {
                 shape.gaps.push(g);
                 shape.input.push(g);
             }
+        }
+        let over = sprites.iter().any(|(s, _, _)| lifts.contains_key(&s.key) || s.magnify && self.cfg.bar.magnify && self.anims.get(&s.key).is_some_and(|a| a.value(now) > 0.01));
+        if over && !rims.is_empty() {
+            self.paint_lights(pm, k, &rims, now);
+            rims.clear();
+        }
+        {
+            let mut p = paint::Painter { pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
             // Icons above the glass: they grow towards the pointer and may leave the island to do it.
             for (s, r, sz) in sprites {
                 let hover = self.anims.get(&s.key).map_or(0.0, |a| a.value(now));
@@ -785,7 +890,7 @@ impl App {
             }
         }
 
-        (spots, shape)
+        (spots, shape, rims)
     }
 
     fn spot_at(&self, oi: usize, x: f32, y: f32) -> Option<&Spot> {
@@ -1424,7 +1529,9 @@ fn set_from_args(args: &[String]) -> bool {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = match a.as_str() {
-            "--scale" | "--style" | "--shape" | "--corners" | "--theme" | "--colour" | "--tile" | "--magnified" | "--gap" | "--size" | "--monitors" | "--edge-lights" | "--edge-speed" => it.next().cloned().unwrap_or_default(),
+            "--scale" | "--style" | "--shape" | "--corners" | "--theme" | "--colour" | "--tile" | "--magnified" | "--gap" | "--size" | "--monitors" | "--edge-lights" | "--edge-speed" => {
+                it.next().cloned().unwrap_or_default()
+            }
             "--reset-sizes" => {
                 cfg.look.scale = 1.0;
                 cfg.bar.gap = 8.0;
@@ -1607,7 +1714,7 @@ fn install(on: bool) {
     }
     // KWin lets a program see the open windows and take their pictures only if its entry says so.
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=BetterBottomBar\nComment=A bar of glass islands with plugins\nExec={}\nIcon=view-app-grid-symbolic\nX-KDE-autostart-phase=2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\nCategories=Utility;\n",
+        "[Desktop Entry]\nType=Application\nName=BetterBottomBar\nComment=A bar of glass islands with plugins\nExec={}\nIcon=view-app-grid-symbolic\nX-KDE-autostart-phase=2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nCategories=Utility;\n",
         bin.display()
     );
     let _ = std::fs::create_dir_all(entry_path.parent().unwrap());
@@ -1776,6 +1883,7 @@ fn main() {
         scaling: None,
         reorder: None,
         heats: HashMap::new(),
+        burnt: 0,
         enter_serial: 0,
         cursor_now: None,
         dock_pointer: 0.0,
@@ -1886,7 +1994,11 @@ fn main() {
 
     while !app.exit {
         // While something moves, wake for its next frame; otherwise sleep until something happens.
-        let wait = if app.moving(Instant::now()) || app.panel_moving(Instant::now()) { Some(Duration::from_millis(4)) } else { app.preview_due() };
+        let wait = if app.moving(Instant::now()) || app.panel_moving(Instant::now()) {
+            Some(Duration::from_millis(4))
+        } else {
+            [app.preview_due(), app.lights_due(Instant::now())].into_iter().flatten().min()
+        };
         if app.restart {
             app.exit = true;
         }

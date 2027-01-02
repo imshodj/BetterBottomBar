@@ -287,11 +287,23 @@ fn read_players(conn: &zbus::blocking::Connection) -> Option<Track> {
     best
 }
 
-/// A cover already on this machine. A web address is left alone: the bar does not fetch it.
+/// Covers from the web are fetched once into the cache, so the pill can show them like local ones.
 fn local_art(url: &str) -> String {
-    if url.starts_with("https://") || url.starts_with("http://") {
-        String::new()
-    } else {
-        url.to_string()
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return url.to_string();
     }
+    let dir = std::env::var_os("XDG_CACHE_HOME").map(std::path::PathBuf::from).unwrap_or_else(|| crate::desk::home().join(".cache")).join("betterbottombar/art");
+    let _ = std::fs::create_dir_all(&dir);
+    // FNV-1a: a name for the file, nothing more.
+    let h = url.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    let path = dir.join(format!("{h:016x}"));
+    if !path.exists() {
+        let tmp = path.with_extension("part");
+        let ok = crate::desk::command("curl").args(["-sfL", "--max-time", "6", "--max-filesize", "4000000", "-o"]).arg(&tmp).arg(url).status().is_ok_and(|s| s.success());
+        if !ok || std::fs::rename(&tmp, &path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return String::new();
+        }
+    }
+    format!("file://{}", path.display())
 }

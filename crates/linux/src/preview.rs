@@ -1,11 +1,13 @@
 //! Shift over an app's icon: its open windows, as pictures, above it. A click goes to one.
 
 use crate::bar::Act;
+use crate::sources::Msg;
 use crate::{App, Shape};
 use bbb_core::{rect, Rect};
 use smithay_client_toolkit::dispatch2::Dispatch2;
 use smithay_client_toolkit::shell::xdg::{popup::Popup, XdgPositioner};
 use smithay_client_toolkit::shm::slot::SlotPool;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 use wayland_client::protocol::{wl_keyboard, wl_shm};
@@ -59,15 +61,25 @@ impl Dispatch2<wl_keyboard::WlKeyboard, App> for Keys {
         if matches!(e, wl_keyboard::Event::Key { key: 1, state: wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed), .. }) {
             app.panel_fold();
         }
-        // Shift and Alt are not watched.
+        if let wl_keyboard::Event::Modifiers { mods_depressed, .. } = e {
+            let shift = mods_depressed & 1 != 0;
+            if shift != app.shift {
+                app.shift = shift;
+                app.preview_follow();
+            }
+            let alt = mods_depressed & 8 != 0;
+            if alt != app.alt {
+                app.alt = alt;
+                app.alt_follow();
+            }
+        }
     }
 }
 
 impl App {
     /// The app under the pointer and where its icon is, if it has windows.
     fn preview_wanted(&self) -> Option<(usize, String, Rect)> {
-        // Window pictures are never taken. The list of windows needs the opt-in as well.
-        if !self.cfg.bar.watch_windows || !self.shift || self.menu.is_some() || self.panel.is_some() || self.scaling.is_some_and(|s| s.moved) {
+        if !self.shift || self.menu.is_some() || self.panel.is_some() || self.scaling.is_some_and(|s| s.moved) {
             return None;
         }
         self.preview_over()
@@ -142,7 +154,16 @@ impl App {
         popup.wl_surface().commit();
         let k = zoom * o.scale as f32;
         let scale = o.scale;
-        let _ = k;
+        let (tx, list) = (self.tx.clone(), windows.clone());
+        let fit = ((PICTURE.0 * k) as u32, (PICTURE.1 * k) as u32);
+        std::thread::spawn(move || {
+            for w in list {
+                let picture = capture(&w, fit).map_err(|e| eprintln!("betterbottombar: no picture of a window: {e}")).ok();
+                if tx.send(Msg::Picture(w, picture)).is_err() {
+                    return;
+                }
+            }
+        });
         self.preview = Some(Preview { popup, effect, app: id.into(), oi, windows, cols, size, zoom, scale, pool: None, hover: None, configured: false, dirty: true, inside: false, left: None });
     }
 
@@ -249,7 +270,50 @@ impl App {
     }
 }
 
-/// Window pictures are not taken.
-pub fn capture(_uuid: &str, _fit: (u32, u32)) -> Result<Pixmap, String> {
-    Err("window pictures are off".into())
+/// One picture of a window, no larger than `fit`, from KWin. It hands them only to programs whose
+/// `.desktop` file asks for `org.kde.KWin.ScreenShot2`, which `--install` writes.
+pub fn capture(uuid: &str, fit: (u32, u32)) -> Result<Pixmap, String> {
+    use std::io::Read;
+    use zbus::zvariant::{Fd, OwnedValue, Value};
+    let e = |e: &dyn std::fmt::Display| e.to_string();
+    let c = zbus::blocking::Connection::session().map_err(|x| e(&x))?;
+    let (mut r, w) = std::io::pipe().map_err(|x| e(&x))?;
+    let options: HashMap<&str, Value> = HashMap::from([("include-decoration", Value::from(true)), ("include-shadow", Value::from(false))]);
+    let fd = Fd::from(std::os::fd::OwnedFd::from(w));
+    let reply = c.call_method(Some("org.kde.KWin"), "/org/kde/KWin/ScreenShot2", Some("org.kde.KWin.ScreenShot2"), "CaptureWindow", &(uuid, options, &fd)).map_err(|x| e(&x))?;
+    // Ours has to be closed, or the end of the picture is never reached.
+    drop(fd);
+    let m: HashMap<String, OwnedValue> = reply.body().deserialize().map_err(|x| e(&x))?;
+    let n = |k: &str| m.get(k).and_then(|v| u32::try_from(v.clone()).ok()).unwrap_or(0);
+    let (w, h, stride, format) = (n("width"), n("height"), n("stride"), n("format"));
+    if w == 0 || h == 0 || stride < w * 4 || stride as u64 * h as u64 > 300 << 20 {
+        return Err(format!("{w}x{h}, {stride} bytes a line"));
+    }
+    let mut raw = vec![0; stride as usize * h as usize];
+    r.read_exact(&mut raw).map_err(|x| e(&x))?;
+    // Qt's formats: 4 to 6 lie in memory as BGRA, 16 to 18 as RGBA; the first of each has no alpha.
+    let (bgr, opaque) = match format {
+        4..=6 => (true, format == 4),
+        16..=18 => (false, format == 16),
+        f => return Err(format!("a picture format not known here: {f}")),
+    };
+    let mut img = image::RgbaImage::new(w, h);
+    for (y, row) in raw.chunks_exact(stride as usize).enumerate() {
+        let start = y * w as usize * 4;
+        for (d, s) in img.as_flat_samples_mut().samples[start..start + w as usize * 4].chunks_exact_mut(4).zip(row.chunks_exact(4)) {
+            d.copy_from_slice(&if bgr { [s[2], s[1], s[0], s[3]] } else { [s[0], s[1], s[2], s[3]] });
+            if opaque {
+                d[3] = 255;
+            }
+        }
+    }
+    let k = (fit.0 as f32 / w as f32).min(fit.1 as f32 / h as f32).min(1.0);
+    let small = image::imageops::thumbnail(&img, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+    let mut pm = Pixmap::new(small.width(), small.height()).ok_or("no room")?;
+    for (d, s) in pm.data_mut().chunks_exact_mut(4).zip(small.chunks_exact(4)) {
+        // Premultiplied already, but shrinking can leave a colour a hair above its alpha.
+        let a = s[3];
+        d.copy_from_slice(&[s[0].min(a), s[1].min(a), s[2].min(a), a]);
+    }
+    Ok(pm)
 }

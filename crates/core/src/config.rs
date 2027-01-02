@@ -277,7 +277,7 @@ pub struct Bar {
     pub icons: BTreeMap<String, String>,
     /// Plugins drawn inside another island instead of one of their own: the plugin's id and the island's name.
     pub inside: BTreeMap<String, String>,
-    /// See open windows, their titles and which one is in front. Off unless asked.
+    /// See open windows, their titles and which one is in front; without it only pinned apps show.
     pub watch_windows: bool,
 }
 
@@ -328,7 +328,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             inside: BTreeMap::new(),
-            watch_windows: false,
+            watch_windows: true,
         }
     }
 }
@@ -448,6 +448,8 @@ mod tests {
         let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\ntwo_rows = true\nmagnified = 9.0\n");
         assert_eq!((c.bar.shape, c.bar.gap, c.bar.two_rows, c.bar.magnified), (Form::Pill, 3.0, true, 2.0));
         assert!(!Config::default().bar.two_rows);
+        assert!(c.bar.watch_windows, "a file from before the switch keeps showing what is open");
+        assert!(!Config::parse("[bar]\nwatch_windows = false\n").bar.watch_windows);
         assert_eq!(Config::default().bar.magnified, 1.24);
         let c = Config::parse("[look]\nedge_lights = \"flow\"\nedge_speed = 9.0\n");
         assert_eq!((c.look.edge_lights, c.look.edge_speed), (Rgb::Flow, 3.0));

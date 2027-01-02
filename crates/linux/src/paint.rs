@@ -37,29 +37,35 @@ fn heat_color(v: u8) -> Color {
     }
 }
 
-/// One step of Fire 2012: cool, rise, and spark at the start of the strip.
-pub fn step_fire(heat: &mut [u8], speed: f32, seed: u32) {
-    if heat.len() < 4 {
+/// One step of Fire 2012: every cell cools a little, heat rises, and now and then a spark falls near the start.
+pub fn step_fire(heat: &mut [u8], seed: u32) {
+    if heat.len() < 8 {
         return;
     }
-    let cool = (3.0 + 6.0 * speed.clamp(0.25, 3.0)) as u8;
+    let roll = |n: u32| {
+        let n = (seed ^ n.wrapping_mul(0x9e37_79b9)).wrapping_mul(0x85eb_ca6b);
+        let n = (n ^ (n >> 13)).wrapping_mul(0xc2b2_ae35);
+        n ^ (n >> 16)
+    };
     for (i, h) in heat.iter_mut().enumerate() {
-        let n = seed.wrapping_add(i as u32).wrapping_mul(1274126177);
-        *h = h.saturating_sub(((n >> 24) as u8 % cool).max(1));
+        *h = h.saturating_sub((roll(i as u32) % 19) as u8);
     }
     for i in (2..heat.len()).rev() {
-        heat[i] = ((heat[i - 1] as u16 + heat[i - 2] as u16 + heat[i - 2] as u16) / 3) as u8;
+        heat[i] = ((heat[i - 1] as u16 + 2 * heat[i - 2] as u16) / 3) as u8;
     }
-    let spark = seed.wrapping_mul(668265263).wrapping_add(heat[0] as u32);
-    if spark % 5 != 0 {
-        let at = (spark as usize) % 3;
-        heat[at] = heat[at].saturating_add(160 + (spark % 80) as u8);
+    if roll(1000) % 255 < 130 {
+        let at = (roll(1001) % 6) as usize;
+        heat[at] = heat[at].saturating_add(140 + (roll(1002) % 90) as u8);
     }
 }
 
 fn bounce(phase: f32) -> (f32, f32) {
     let x = phase.rem_euclid(2.0);
-    if x < 1.0 { (x, 1.0) } else { (2.0 - x, -1.0) }
+    if x < 1.0 {
+        (x, 1.0)
+    } else {
+        (2.0 - x, -1.0)
+    }
 }
 
 fn band(along: f32, head: f32, width: f32) -> f32 {
@@ -69,24 +75,15 @@ fn band(along: f32, head: f32, width: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rim_tone(
-    mode: Rgb,
-    along: f32,
-    drift: f32,
-    slot: i32,
-    slots: i32,
-    phase: f32,
-    tick: i32,
-    rest: Color,
-    lit: Color,
-    heat: &[u8],
-    spark: &dyn Fn(i32, i32) -> f32,
-    hue: &dyn Fn(f32) -> Color,
-) -> Color {
+fn rim_tone(mode: Rgb, along: f32, drift: f32, slot: i32, phase: f32, tick: i32, rest: Color, lit: Color, heat: &[u8], spark: &dyn Fn(i32, i32) -> f32, hue: &dyn Fn(f32) -> Color) -> Color {
     let (head, dir) = bounce(phase);
     let trail = |width: f32| {
         let behind = ((head - along) * dir).rem_euclid(1.0);
-        if behind < width { 1.0 - behind / width } else { 0.0 }
+        if behind < width {
+            1.0 - behind / width
+        } else {
+            0.0
+        }
     };
     match mode {
         Rgb::Flow => hue(drift + phase),
@@ -100,7 +97,11 @@ fn rim_tone(
             rest.mix(hue(phase + drift * 0.15), glow)
         }
         Rgb::Theater => {
-            if (slot + tick).rem_euclid(3) == 0 { lit } else { rest.alpha(0.2) }
+            if (slot + tick).rem_euclid(3) == 0 {
+                lit
+            } else {
+                rest.alpha(0.2)
+            }
         }
         Rgb::Scanner => rest.mix(lit, trail(0.28).max(band(along, head, 0.03))),
         Rgb::Meteor => {
@@ -135,14 +136,20 @@ fn rim_tone(
             rest.mix(hue(phase * 0.2 + along), beat * stripe)
         }
         Rgb::Sparkle => {
-            if spark(slot, tick) > 0.86 { Color::WHITE.mix(hue(spark(slot, tick) + phase), 0.45) } else { rest.alpha(0.55) }
+            if spark(slot, tick) > 0.86 {
+                Color::WHITE.mix(hue(spark(slot, tick) + phase), 0.45)
+            } else {
+                rest.alpha(0.55)
+            }
         }
         Rgb::Fire => {
             if heat.is_empty() {
                 rest
             } else {
-                let i = (slot.max(0) as usize * heat.len() / slots.max(1) as usize).min(heat.len() - 1);
-                heat_color(heat[i])
+                // `along` is 0 at the middle of the bottom edge: it burns up both sides from there.
+                let far = along.min(1.0 - along) * 2.0;
+                let v = heat[((far * heat.len() as f32) as usize).min(heat.len() - 1)];
+                rest.mix(heat_color(v), (v as f32 / 90.0).min(1.0))
             }
         }
         _ => rest,
@@ -382,16 +389,22 @@ impl<'a> Painter<'a> {
         }
         let spark = |slot: i32, tick: i32| noise(slot as f32 * 0.37 + tick as f32, r.x * 0.02 + tick as f32 * 0.11);
         let tick = (phase * 14.0).floor() as i32;
-        let slots = (peri / step).ceil().max(1.0) as i32;
+        // Fire starts at the middle of the bottom edge, everything else where the outline does.
+        let from = if mode == Rgb::Fire {
+            let far = |d: f32| (at(d).0 - (pr.x + pr.w / 2.0)).abs() + (at(d).1 - pr.bottom()).abs();
+            (0..64).map(|n| n as f32 / 64.0 * peri).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(0.0)
+        } else {
+            0.0
+        };
         let mut d = 0.0;
         let mut slot = 0i32;
         while d < peri {
             let e = (d + step).min(peri);
             let (x0, y0) = at(d);
             let (x1, y1) = at(e.min(peri - 0.01));
-            let along = d / peri;
+            let along = ((d - from) / peri).rem_euclid(1.0);
             let drift = (d + r.x * k) / peri;
-            let c = rim_tone(mode, along, drift, slot, slots, phase, tick, rest, lit, heat, &spark, &hue);
+            let c = rim_tone(mode, along, drift, slot, phase, tick, rest, lit, heat, &spark, &hue);
             let mut pb = PathBuilder::new();
             pb.move_to(x0, y0);
             pb.line_to(x1, y1);
@@ -664,5 +677,27 @@ pub fn blit(dst: &mut Pixmap, src: &Pixmap, x: i32, y: i32) {
                 dp[c] = (sp[c] as u32 + (dp[c] as u32 * inv + 127) / 255) as u8;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fire_burns_at_the_start_dies_down_and_flickers() {
+        let mut h = vec![0u8; 40];
+        (0..90).for_each(|n| step_fire(&mut h, n * 31));
+        let (mut low, mut high, mut moved) = (0u64, 0u64, 0u64);
+        for n in 90..690 {
+            let before = h.clone();
+            step_fire(&mut h, n * 31);
+            low += h[..8].iter().map(|v| *v as u64).sum::<u64>();
+            high += h[32..].iter().map(|v| *v as u64).sum::<u64>();
+            moved += h.iter().zip(&before).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>();
+        }
+        let (low, high, moved) = (low / 4800, high / 4800, moved / 24000);
+        assert!(low > 110 && high < 70, "{low} at the start, {high} at the end");
+        assert!(moved >= 8, "a cell changes by {moved} a step");
     }
 }

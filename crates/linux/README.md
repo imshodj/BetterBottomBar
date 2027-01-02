@@ -77,7 +77,7 @@ screen, 0.7 % of one core while music plays and nothing is touched, 25 MB reside
 - a theme of your own: *Bar settings*, *Colours*, *Custom*: start from a ready one and change the colours of bubbles,
   text, accent and edges, in both styles (`theme = "custom"` and `[look.colours]`; an empty colour follows Plasma). *Frame* puts a carved moulding of gold and
   walnut around them instead of a thin line (`trim`); it follows every shape, and the theme *Guild Hall* comes with it.
-  *Edge lights* (`edge_lights` under `[look]`) runs a pattern around each island: `flow`, `chase`, `cycle`, `rainbow`, `breathe`, `sparkle`, `gradient`, `pulse`, `theater`, `scanner`, `meteor`, `comet`, `sinelon`, `ripple`, `bpm` or `fire`; `edge_speed` sets how fast, and Off leaves the theme's edge;
+  *Edge lights* (`edge_lights` under `[look]`) runs a pattern around each island: `flow`, `chase`, `cycle`, `rainbow`, `breathe`, `sparkle`, `gradient`, `pulse`, `theater`, `scanner`, `meteor`, `comet`, `sinelon`, `ripple`, `bpm` or `fire`; `edge_speed` sets how fast, and Off leaves the theme's edge. They move about 30 times a second however fast the screen is, and only the edges are painted again for it;
 - apps start in a systemd scope of their own, so restarting the bar never takes them with it;
 - the dock style, after cupertino-dock: magnification by a sine field around the pointer, launch bounce, names
   over the icons, Launchpad, folders and the Trash behind a separator, the separator dragged to resize;
@@ -87,7 +87,10 @@ screen, 0.7 % of one core while music plays and nothing is touched, 25 MB reside
   starts, raises, cycles or minimises, a middle click opens a new window; icons grow under the pointer, give way
   when pressed and bounce from a launch until the window is there (`bounce` under `[dock]` turns it off in both styles).
   *Bar settings*, *Magnified icons* (`magnified` under `[bar]`) sets how large they grow, from 100% to 200%; the usual is 124%;
-- open windows are shown only after *Bar settings*, *See open windows* (`watch_windows` under `[bar]`). The bar does not take pictures of windows;
+- Shift over an app's icon: pictures of its windows; a click goes to one, its cross closes it (the pictures are taken
+  when it opens, and only once `--install` has written the `.desktop` file KWin asks for);
+- *Bar settings*, *See open windows* (`watch_windows` under `[bar]`), turned off, keeps the bar from knowing which windows
+  are open: it then shows pinned apps only, and takes no pictures of windows;
 - the start button's logo: right-click it, *Change logo*, for the system's, any installed icon or a picture of yours;
 - *Add or remove apps…* in the bar settings pins any installed app; a new one is known as soon as it is installed;
 - the pill grows with the track title and artist, and the apps island grows and shrinks with how many apps there are;

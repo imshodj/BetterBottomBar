@@ -213,13 +213,7 @@ impl App {
                 let n = Rgb::ALL.iter().position(|m| *m == l.edge_lights).unwrap_or(0);
                 let prev = Rgb::ALL[(n + Rgb::ALL.len() - 1) % Rgb::ALL.len()];
                 let next = Rgb::ALL[(n + 1) % Rgb::ALL.len()];
-                v.push(Item::Step {
-                    label: "Edge lights".into(),
-                    value: l.edge_lights.name().into(),
-                    less: Do::EdgeLights(prev),
-                    more: Do::EdgeLights(next),
-                    arrows: true,
-                });
+                v.push(Item::Step { label: "Edge lights".into(), value: l.edge_lights.name().into(), less: Do::EdgeLights(prev), more: Do::EdgeLights(next), arrows: true });
                 if l.edge_lights != Rgb::Off {
                     v.push(step("Light speed", format!("{}%", (l.edge_speed * 100.0).round()), Do::EdgeSpeed(-0.25), Do::EdgeSpeed(0.25)));
                 }
