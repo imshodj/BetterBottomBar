@@ -225,6 +225,8 @@ pub enum Page {
     Logo,
     /// The colours of the custom theme.
     Theme,
+    /// The lights that run around the islands.
+    Lights,
     /// The form of the bubbles: all of them, or (`true`) only the one the menu was opened on.
     Shape(bool),
     /// What an app's icon offers; Alt changes it while it is open.

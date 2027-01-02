@@ -77,7 +77,7 @@ screen, 0.7 % of one core while music plays and nothing is touched, 25 MB reside
 - a theme of your own: *Bar settings*, *Colours*, *Custom*: start from a ready one and change the colours of bubbles,
   text, accent and edges, in both styles (`theme = "custom"` and `[look.colours]`; an empty colour follows Plasma). *Frame* puts a carved moulding of gold and
   walnut around them instead of a thin line (`trim`); it follows every shape, and the theme *Guild Hall* comes with it.
-  *Edge lights* (`edge_lights` under `[look]`) runs a pattern around each island: `flow`, `chase`, `cycle`, `rainbow`, `breathe`, `sparkle`, `gradient`, `pulse`, `theater`, `scanner`, `meteor`, `comet`, `sinelon`, `ripple`, `bpm` or `fire`; `edge_speed` sets how fast, and Off leaves the theme's edge. They move about 30 times a second however fast the screen is, and only the edges are painted again for it;
+  *Bar settings*, *Edge lights…* (`edge_lights` under `[look]`), with any colours, runs a pattern around each island: `flow`, `chase`, `cycle`, `rainbow`, `breathe`, `sparkle`, `gradient`, `pulse`, `theater`, `scanner`, `meteor`, `comet`, `sinelon`, `ripple`, `bpm` or `fire`; `edge_speed` sets how fast, and Off leaves the theme's edge. They move about 30 times a second however fast the screen is, and only the edges are painted again for it;
 - apps start in a systemd scope of their own, so restarting the bar never takes them with it;
 - the dock style, after cupertino-dock: magnification by a sine field around the pointer, launch bounce, names
   over the icons, Launchpad, folders and the Trash behind a separator, the separator dragged to resize;

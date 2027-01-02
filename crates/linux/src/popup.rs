@@ -210,14 +210,20 @@ impl App {
                 }
                 let frame = |n: &str, t| (n.to_string(), l.colours.trim == t, Do::Colours(Colours { trim: t, ..l.colours.clone() }, true));
                 v.push(Item::Choice { label: "Frame".into(), of: vec![frame("Thin line", Trim::Thin), frame("Moulding", Trim::Moulding)] });
-                let n = Rgb::ALL.iter().position(|m| *m == l.edge_lights).unwrap_or(0);
-                let prev = Rgb::ALL[(n + Rgb::ALL.len() - 1) % Rgb::ALL.len()];
-                let next = Rgb::ALL[(n + 1) % Rgb::ALL.len()];
-                v.push(Item::Step { label: "Edge lights".into(), value: l.edge_lights.name().into(), less: Do::EdgeLights(prev), more: Do::EdgeLights(next), arrows: true });
-                if l.edge_lights != Rgb::Off {
-                    v.push(step("Light speed", format!("{}%", (l.edge_speed * 100.0).round()), Do::EdgeSpeed(-0.25), Do::EdgeSpeed(0.25)));
-                }
                 v.push(step("Glass", format!("{}%", (l.tint * 100.0).round()), Do::Tint(-0.05), Do::Tint(0.05)));
+                v.push(Item::Line);
+                v.push(row("Bar settings…", Do::Settings(island)));
+            }
+            Page::Lights => {
+                let l = &self.cfg.look;
+                v.push(Item::Head("Edge lights".into()));
+                for m in Rgb::ALL.iter().copied() {
+                    v.push(check(m.name(), l.edge_lights == m, Do::EdgeLights(m)));
+                }
+                v.push(Item::Line);
+                // Always there, so the rows stay under the pointer; a dash while there are no lights.
+                let value = if l.edge_lights == Rgb::Off { "–".into() } else { format!("{}%", (l.edge_speed * 100.0).round()) };
+                v.push(step("Speed", value, Do::EdgeSpeed(-0.25), Do::EdgeSpeed(0.25)));
                 v.push(Item::Line);
                 v.push(row("Bar settings…", Do::Settings(island)));
             }
@@ -451,6 +457,9 @@ impl App {
         v.push(Item::Choice { label: "Style".into(), of: vec![style("Islands", BarStyle::Islands), style("Dock", BarStyle::Dock)] });
         let theme = |n: &str, t| (n.to_string(), c.look.theme == t, Do::Theme(t));
         v.push(Item::Choice { label: "Colours".into(), of: vec![theme("Plasma", Theme::Auto), theme("Dark", Theme::Dark), theme("Light", Theme::Light), theme("Custom…", Theme::Custom)] });
+        if islands {
+            v.push(go("Edge lights…", Page::Lights));
+        }
         v.push(check("Icons grow under the pointer", if islands { c.bar.magnify } else { c.dock.magnification }, Do::Magnify));
         if islands && c.bar.magnify {
             v.push(step("Magnified icons", pct(c.bar.magnified), Do::Magnified(-0.05), Do::Magnified(0.05)));
