@@ -197,7 +197,12 @@ pub struct Bar {
     /// Space between the islands, 0 – 64.
     pub gap: f32,
     /// Each island's own size, by name (`cpu`, `pill`, …), 0.5 – 2.5; missing ones are 1.
+    /// Older files keep one number for both; `heights` and `lengths` take over when they are set.
     pub sizes: BTreeMap<String, f32>,
+    /// Each island's height, by name, 0.5 – 2.5; missing ones follow `sizes`, then 1.
+    pub heights: BTreeMap<String, f32>,
+    /// Each island's length, by name, 0.5 – 2.5; missing ones follow `sizes`, then 1.
+    pub lengths: BTreeMap<String, f32>,
     /// The outline of every island, and of those that have their own, by name.
     pub shape: Form,
     pub shapes: BTreeMap<String, Form>,
@@ -210,6 +215,8 @@ pub struct Bar {
     pub screens: Vec<String>,
     pub reserve_space: bool,
     pub magnify: bool,
+    /// How large an app icon grows under the pointer, 1 – 2. The usual is 1.24.
+    pub magnified: f32,
     /// Stack apps into two rows when they do not fit in one. Off unless asked.
     pub two_rows: bool,
     /// App ids. `None` until the first change: then a few usual ones are used.
@@ -249,6 +256,8 @@ impl Default for Bar {
             style: BarStyle::Islands,
             gap: 8.0,
             sizes: BTreeMap::new(),
+            heights: BTreeMap::new(),
+            lengths: BTreeMap::new(),
             shape: Form::Pill,
             shapes: BTreeMap::new(),
             corner: 0.6,
@@ -257,6 +266,7 @@ impl Default for Bar {
             screens: vec![],
             reserve_space: true,
             magnify: true,
+            magnified: 1.24,
             two_rows: false,
             pins: None,
             hidden_apps: vec![],
@@ -308,9 +318,17 @@ impl Config {
         }
         self.bar.gap = if self.bar.gap.is_finite() { self.bar.gap.clamp(0.0, 64.0) } else { 8.0 };
         self.bar.corner = if self.bar.corner.is_finite() { self.bar.corner.clamp(0.1, 1.0) } else { 0.6 };
-        self.bar.sizes.retain(|_, v| v.is_finite());
-        for v in self.bar.sizes.values_mut() {
-            *v = v.clamp(0.5, 2.5);
+        self.bar.magnified = if self.bar.magnified.is_finite() { self.bar.magnified.clamp(1.0, 2.0) } else { 1.24 };
+        for map in [&mut self.bar.sizes, &mut self.bar.heights, &mut self.bar.lengths] {
+            map.retain(|_, v| v.is_finite());
+            for v in map.values_mut() {
+                *v = v.clamp(0.5, 2.5);
+            }
+        }
+        // An older file has one size for both; copy it across so a later save keeps the look.
+        for (k, v) in self.bar.sizes.clone() {
+            self.bar.heights.entry(k.clone()).or_insert(v);
+            self.bar.lengths.entry(k).or_insert(v);
         }
         self.look.scale = if self.look.scale.is_finite() { self.look.scale.clamp(0.5, 2.5) } else { 1.0 };
         self.dock.tile = self.dock.tile.clamp(24, 128);
@@ -355,7 +373,11 @@ mod tests {
         assert!(c.bar.order.contains(&Island::plugin("discord")) && c.bar.order.contains(&Island::Cpu));
         assert_eq!(Island::plugin("discord").plugin_id(), Some("discord"));
         assert_eq!(c.bar.sizes[Island::plugin("discord").key()], 1.2);
+        assert_eq!(c.bar.heights[Island::plugin("discord").key()], 1.2);
+        assert_eq!(c.bar.lengths[Island::plugin("discord").key()], 1.2);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let c = Config::parse("[bar.heights]\npill = 1.1\n[bar.lengths]\npill = 1.4\n");
+        assert_eq!((c.bar.heights["pill"], c.bar.lengths["pill"]), (1.1, 1.4));
         for i in Island::ALL {
             assert_eq!(Island::from_key(i.key()), Some(*i));
         }
@@ -365,9 +387,10 @@ mod tests {
         let c = Config::parse("[bar]\nshape = \"hexagon\"\ncorner = 7.0\n[bar.shapes]\ncpu = \"leaf\"\n");
         assert_eq!((c.bar.shape, c.bar.shapes["cpu"], c.bar.corner), (Form::Hexagon, Form::Leaf, 1.0));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-        let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\ntwo_rows = true\n");
-        assert_eq!((c.bar.shape, c.bar.gap, c.bar.two_rows), (Form::Pill, 3.0, true));
+        let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\ntwo_rows = true\nmagnified = 9.0\n");
+        assert_eq!((c.bar.shape, c.bar.gap, c.bar.two_rows, c.bar.magnified), (Form::Pill, 3.0, true, 2.0));
         assert!(!Config::default().bar.two_rows);
+        assert_eq!(Config::default().bar.magnified, 1.24);
     }
     #[test]
     fn a_theme_of_ones_own() {

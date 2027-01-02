@@ -19,7 +19,7 @@ pub const TIGHT: f32 = 33.0;
 pub const MARGIN: f32 = 8.0;
 /// Room above the strip for icons that grow under the pointer.
 pub const HEADROOM: f32 = 22.0;
-const ICON: f32 = 26.0;
+pub const ICON: f32 = 26.0;
 /// How high a starting app bounces; with an icon grown under the pointer it still fits the headroom.
 pub const BOUNCE: f32 = 20.0;
 
@@ -146,6 +146,30 @@ impl Built {
     }
     pub fn full(&self) -> f32 {
         self.h + 2.0 * self.frame
+    }
+    /// Widen or narrow the island without changing its height. Icons stay square.
+    pub fn stretch_x(&mut self, sx: f32) {
+        if (sx - 1.0).abs() < 1e-4 {
+            return;
+        }
+        self.w *= sx;
+        let rx = |r: &mut Rect| {
+            r.x *= sx;
+            r.w *= sx;
+        };
+        for c in &mut self.cmds {
+            match c {
+                Cmd::Text { r, .. } | Cmd::Glyph { r, .. } | Cmd::Chart { r, .. } | Cmd::Fill { r, .. } | Cmd::Lit { r, .. } | Cmd::Cover { r, .. } => rx(r),
+                Cmd::Ring { cx, .. } | Cmd::Circle { cx, .. } => *cx *= sx,
+            }
+        }
+        for s in &mut self.spots {
+            rx(&mut s.r);
+        }
+        for s in &mut self.sprites {
+            let cx = s.r.cx();
+            s.r.x = cx * sx - s.r.w / 2.0;
+        }
     }
 }
 
@@ -279,6 +303,12 @@ pub fn h24(cfg: &Config) -> bool {
             !(l.starts_with("en_US") || l.starts_with("en_CA") || l.starts_with("en_AU") || l.starts_with("en_PH") || l.starts_with("en_IN"))
         }
     }
+}
+
+/// Room above the strip so a grown or bouncing icon is not cut off.
+pub fn headroom(magnify: bool, magnified: f32) -> f32 {
+    let grow = if magnify { magnified.clamp(1.0, 2.0) } else { 1.0 };
+    (BOUNCE + (grow - 1.0) * ICON / 2.0 + 2.0).max(HEADROOM)
 }
 
 /// An island's height before its own size. Apps take a second row when `rows` is 2.

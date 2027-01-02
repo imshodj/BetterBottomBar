@@ -14,7 +14,7 @@ betterbottombar --uninstall  undoes that
 These change the settings; a bar that runs follows at once:
   --style dock|islands   a shelf of apps that magnify, or islands side by side
   --scale 1.25           everything larger or smaller, 0.5 – 2.5
-  --size cpu=1.2         one island larger or smaller (or drag it up or down)
+  --size cpu=1.2         one island larger or smaller, height and length together
   --gap 12               space between islands (or drag a gap sideways)
   --shape hexagon        every bubble's shape, or one's: --shape cpu=leaf (cpu=same: as the rest)
                          (pill rounded square cut hexagon slanted leaf ticket tab)

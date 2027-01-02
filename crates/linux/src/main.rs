@@ -120,6 +120,8 @@ pub struct App {
     starting: HashMap<String, Instant>,
     resizing: Option<dock::Resize>,
     scaling: Option<Scaling>,
+    /// While an island is dragged sideways: which one, and the centres of the islands when the drag began.
+    reorder: Option<(Island, Vec<(Island, f32)>)>,
     enter_serial: u32,
     cursor_now: Option<Cursor>,
     dock_pointer: f32,
@@ -164,9 +166,13 @@ impl App {
         (self.cfg.general.size.factor() * self.cfg.look.scale).clamp(0.4, 3.5)
     }
 
-    /// An island's own size, on top of the zoom.
-    fn island_size(&self, i: Island) -> f32 {
-        self.cfg.bar.sizes.get(i.key()).copied().unwrap_or(1.0)
+    /// An island's own height, on top of the zoom.
+    fn island_height(&self, i: Island) -> f32 {
+        self.cfg.bar.heights.get(i.key()).or_else(|| self.cfg.bar.sizes.get(i.key())).copied().unwrap_or(1.0)
+    }
+    /// An island's own length, on top of the zoom.
+    fn island_length(&self, i: Island) -> f32 {
+        self.cfg.bar.lengths.get(i.key()).or_else(|| self.cfg.bar.sizes.get(i.key())).copied().unwrap_or(1.0)
     }
     fn islands_shown(&self) -> Vec<Island> {
         self.cfg.bar.order.iter().copied().filter(|i| i.plugin_id().is_none_or(|id| self.plugs.visible(id) && !self.is_guest(id))).collect()
@@ -177,11 +183,11 @@ impl App {
     }
     /// The strip the islands sit in, in bar units: the tallest of them and a margin.
     fn strip(&self) -> f32 {
-        let tallest = self.islands_shown().iter().map(|i| (bar::base_h(*i, self.apps_rows) + 2.0 * theme::frame(&self.cfg)) * self.island_size(*i)).fold(0.0, f32::max);
+        let tallest = self.islands_shown().iter().map(|i| (bar::base_h(*i, self.apps_rows) + 2.0 * theme::frame(&self.cfg)) * self.island_height(*i)).fold(0.0, f32::max);
         tallest + bar::MARGIN * 2.0 - 4.0
     }
     fn islands_height(&self) -> f32 {
-        self.strip() + bar::HEADROOM * self.island_size(Island::Apps)
+        self.strip() + bar::headroom(self.cfg.bar.magnify, self.cfg.bar.magnified) * self.island_height(Island::Apps)
     }
 
     /// How tall the surface is, in logical pixels.
@@ -287,6 +293,7 @@ impl App {
             self.at = None;
             self.pressed = None;
             self.scaling = None;
+            self.reorder = None;
             self.resizing = None;
             self.outs.retain(|o| {
                 let stays = screens.contains(&o.output);
@@ -556,7 +563,8 @@ impl App {
     fn measure_islands(&mut self, k: f32, w: f32) -> (Vec<(Island, Built)>, HashMap<Island, f32>, f32, u32) {
         let tasks = self.view_tasks();
         let order = self.islands_shown();
-        let sizes: HashMap<Island, f32> = order.iter().map(|i| (*i, self.island_size(*i))).collect();
+        let sizes: HashMap<Island, f32> = order.iter().map(|i| (*i, self.island_length(*i))).collect();
+        let heights: HashMap<Island, f32> = order.iter().map(|i| (*i, self.island_height(*i))).collect();
         let gap = self.cfg.bar.gap;
         let mut built: Vec<(Island, Built)> = vec![];
         let mut slot = bar::SLOT;
@@ -583,7 +591,7 @@ impl App {
                 plugins: &self.plugs,
                 installed: &self.apps,
             };
-            built = order.iter().map(|i| (*i, bar::build(&view, &mut self.fonts, &mut self.icons, k * sizes[i], *i))).collect();
+            built = order.iter().map(|i| (*i, bar::build(&view, &mut self.fonts, &mut self.icons, k * heights[i], *i))).collect();
             let total: f32 = built.iter().map(|b| b.1.w * sizes[&b.0] + gap).sum::<f32>() - gap;
             if total <= w - 2.0 * bar::MARGIN || pass == 2 {
                 break;
@@ -626,10 +634,11 @@ impl App {
 
     /// The islands side by side.
     fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape) {
-        let (built, sizes, _, rows) = self.measure_islands(k, w);
+        let (mut built, sizes, _, rows) = self.measure_islands(k, w);
         if rows != self.apps_rows {
             self.apps_rows = rows;
         }
+        let heights: HashMap<Island, f32> = built.iter().map(|(i, _)| (*i, self.island_height(*i))).collect();
         let gap = self.cfg.bar.gap;
         // Widths move on springs, so an island that grows pushes the others aside smoothly.
         let mut items = vec![];
@@ -671,9 +680,11 @@ impl App {
         let lifts: HashMap<String, f32> = self.starting.keys().map(|id| (id.clone(), self.bounce(id, now))).collect();
         {
             let mut p = paint::Painter { pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
-            for ((slot, (left, right)), (id, b)) in placed.iter().zip(&over).zip(&built) {
+            for ((slot, (left, right)), (id, b)) in placed.iter().zip(&over).zip(&mut built) {
                 let pl = rect(slot.x - left, 0.0, slot.w + left + right, 0.0);
-                let sz = sizes[id];
+                let sz = heights[id];
+                let len = sizes[id];
+                b.stretch_x(len / sz.max(0.01));
                 let ih = b.full() * sz;
                 let y = middle - ih / 2.0;
                 let r = rect(pl.x, y, pl.w, ih);
@@ -723,7 +734,7 @@ impl App {
             for (s, r, sz) in sprites {
                 let hover = self.anims.get(&s.key).map_or(0.0, |a| a.value(now));
                 let press = self.anims.get(&format!("press:{}", s.key)).map_or(0.0, |a| a.value(now));
-                let grow = if s.magnify && self.cfg.bar.magnify { 1.0 + 0.24 * hover } else { 1.0 } - 0.12 * press;
+                let grow = if s.magnify && self.cfg.bar.magnify { 1.0 + (self.cfg.bar.magnified - 1.0) * hover } else { 1.0 } - 0.12 * press;
                 // It stands on the ground: growing lifts its top, not its bottom.
                 let lift = (grow - 1.0) * r.h / 2.0 + lifts.get(&s.key).copied().unwrap_or(0.0) * bar::BOUNCE * sz;
                 let at = r.offset(0.0, -lift);
@@ -1024,6 +1035,9 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => {
                     self.at = None;
                     self.pressed = None;
+                    if self.scaling.is_none() {
+                        self.reorder = None;
+                    }
                     self.hover_to(None);
                     continue;
                 }
@@ -1063,10 +1077,11 @@ impl PointerHandler for App {
                         let target = if sh.gaps.iter().any(|g| g.contains(x, y)) { Some(Grab::Gap) } else { sh.islands.iter().find(|(_, r)| r.contains(x, y)).map(|(i, _)| Grab::Island(*i)) };
                         if let Some(target) = target {
                             let from_value = match target {
-                                Grab::Island(i) => self.island_size(i),
+                                Grab::Island(i) => self.island_height(i),
                                 Grab::Gap => self.cfg.bar.gap,
                             };
                             let (exclusive, max_h) = (self.exclusive(), self.surface_height());
+                            self.reorder = None;
                             self.scaling = Some(Scaling { target, from_bottom: logical_bottom, from_x: x, from_zoom: self.zoom(), from_value, sideways: false, moved: false, exclusive, max_h });
                         }
                     }
@@ -1080,6 +1095,7 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Release { button, .. } => {
                     if let Some(sc) = self.scaling.take() {
+                        self.reorder = None;
                         if sc.moved {
                             let _ = self.cfg.save(&config_path());
                             self.fit_layers();
@@ -1131,8 +1147,14 @@ impl App {
             }
             // A drag, not a click: whatever was pressed lets go.
             sc.moved = true;
-            sc.sideways = matches!(sc.target, Grab::Gap) && dx.abs() > dy.abs();
+            sc.sideways = dx.abs() > dy.abs() && matches!(sc.target, Grab::Gap | Grab::Island(_));
             self.scaling = Some(sc);
+            if sc.sideways {
+                if let (Grab::Island(i), Some((oi, _, _))) = (sc.target, self.at) {
+                    let slots = self.outs.get(oi).map(|o| o.shape.islands.iter().map(|(id, r)| (*id, r.x + r.w / 2.0)).collect()).unwrap_or_default();
+                    self.reorder = Some((i, slots));
+                }
+            }
             if let Some(k) = self.pressed.take() {
                 self.anims.entry(format!("press:{k}")).or_insert_with(|| Animated::new(0.0)).go(Instant::now(), 0.0, self.motion.bounce());
             }
@@ -1158,16 +1180,21 @@ impl App {
                     self.changed();
                 }
             }
-            (Grab::Island(i), _) => {
+            (Grab::Island(i), true) => {
+                // Sideways: the island takes the place the pointer is over.
+                self.place_island(i, x);
+            }
+            (Grab::Island(i), false) => {
                 // The island is centred on the strip, so its top moves by half of what its height does.
                 let h0 = (bar::base_h(i, self.apps_rows) + 2.0 * theme::frame(&self.cfg)) * sc.from_value * z;
                 let v = step(sc.from_value * (h0 + 2.0 * dy) / h0).clamp(0.5, 2.5);
-                if (v - self.island_size(i)).abs() > 1e-3 {
+                if (v - self.island_height(i)).abs() > 1e-3 {
                     if (v - 1.0).abs() < 1e-3 {
-                        self.cfg.bar.sizes.remove(i.key());
+                        self.cfg.bar.heights.remove(i.key());
                     } else {
-                        self.cfg.bar.sizes.insert(i.key().to_string(), v);
+                        self.cfg.bar.heights.insert(i.key().to_string(), v);
                     }
+                    self.cfg.bar.sizes.remove(i.key());
                     self.changed();
                 }
             }
@@ -1182,9 +1209,41 @@ impl App {
         }
     }
 
+    /// Put island `i` where the pointer is, among the places the drag started from.
+    fn place_island(&mut self, i: Island, x: f32) {
+        let Some((held, slots)) = self.reorder.clone() else { return };
+        if held != i || slots.is_empty() {
+            return;
+        }
+        let others: Vec<Island> = slots.iter().filter(|(id, _)| *id != i).map(|(id, _)| *id).collect();
+        let to = slots.iter().filter(|(id, cx)| *id != i && x >= *cx).count().min(others.len());
+        let mut shown = others;
+        shown.insert(to, i);
+        if shown == self.islands_shown() {
+            return;
+        }
+        // Islands that are not on the bar keep their place in the order; the rest follow the pointer.
+        let on: std::collections::HashSet<Island> = shown.iter().copied().collect();
+        let mut next = shown.into_iter();
+        let mut order = vec![];
+        for slot in &self.cfg.bar.order {
+            if on.contains(slot) {
+                if let Some(n) = next.next() {
+                    order.push(n);
+                }
+            } else {
+                order.push(*slot);
+            }
+        }
+        order.extend(next);
+        self.cfg.bar.order = order;
+        self.changed();
+    }
+
     /// Arrows where a drag would resize, the usual pointer elsewhere.
     fn update_cursor(&mut self) {
         let want = match self.scaling.filter(|s| s.moved) {
+            Some(s) if s.sideways && matches!(s.target, Grab::Island(_)) => Cursor::Grabbing,
             Some(s) if s.sideways => Cursor::EwResize,
             Some(_) => Cursor::NsResize,
             None => match self.at {
@@ -1343,6 +1402,8 @@ fn set_from_args(args: &[String]) -> bool {
                 cfg.look.scale = 1.0;
                 cfg.bar.gap = 8.0;
                 cfg.bar.sizes.clear();
+                cfg.bar.heights.clear();
+                cfg.bar.lengths.clear();
                 changed = true;
                 continue;
             }
@@ -1403,7 +1464,9 @@ fn set_from_args(args: &[String]) -> bool {
                 let (name, n) = v.split_once('=').unwrap();
                 match (Island::ALL.iter().find(|i| i.key() == name), n.parse::<f32>()) {
                     (Some(_), Ok(n)) => {
-                        cfg.bar.sizes.insert(name.to_string(), n);
+                        cfg.bar.sizes.remove(name);
+                        cfg.bar.heights.insert(name.to_string(), n);
+                        cfg.bar.lengths.insert(name.to_string(), n);
                     }
                     _ => {
                         eprintln!("betterbottombar: --size wants island=number, e.g. cpu=1.2 (islands: status pill apps memory cpu disk network)");
@@ -1423,8 +1486,8 @@ fn set_from_args(args: &[String]) -> bool {
         let _ = std::fs::create_dir_all(desk::own_dir());
         match cfg.save(&config_path()) {
             Ok(()) => println!(
-                "style {:?}, scale {}, gap {}, island sizes {:?}, shape {:?} {:?}, theme {:?}",
-                cfg.bar.style, cfg.look.scale, cfg.bar.gap, cfg.bar.sizes, cfg.bar.shape, cfg.bar.shapes, cfg.look.theme
+                "style {:?}, scale {}, gap {}, island heights {:?}, lengths {:?}, shape {:?} {:?}, theme {:?}",
+                cfg.bar.style, cfg.look.scale, cfg.bar.gap, cfg.bar.heights, cfg.bar.lengths, cfg.bar.shape, cfg.bar.shapes, cfg.look.theme
             ),
             Err(e) => eprintln!("betterbottombar: could not write {}: {e}", config_path().display()),
         }
@@ -1671,6 +1734,7 @@ fn main() {
         starting: HashMap::new(),
         resizing: None,
         scaling: None,
+        reorder: None,
         enter_serial: 0,
         cursor_now: None,
         dock_pointer: 0.0,

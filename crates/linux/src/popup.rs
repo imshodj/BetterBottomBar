@@ -413,7 +413,9 @@ impl App {
         let whole = if islands { pct(c.look.scale) } else { format!("{} px", c.dock.tile) };
         v.push(step(if islands { "Whole bar" } else { "Icons" }, whole, Do::Size(None, -0.05), Do::Size(None, 0.05)));
         if let Some(i) = island.filter(|_| islands) {
-            v.push(step(short(&self.called(i), 24), pct(self.island_size(i)), Do::Size(Some(i), -0.05), Do::Size(Some(i), 0.05)));
+            let name = short(&self.called(i), 16);
+            v.push(step(format!("{name} height"), pct(self.island_height(i)), Do::Height(i, -0.05), Do::Height(i, 0.05)));
+            v.push(step(format!("{name} length"), pct(self.island_length(i)), Do::Length(i, -0.05), Do::Length(i, 0.05)));
             v.push(Item::Step {
                 label: format!("Move {}", if i.plugin_id().is_some() { short(&self.called(i), 20) } else { island_name(i).to_lowercase() }),
                 value: String::new(),
@@ -429,6 +431,9 @@ impl App {
         }
         v.push(Item::Row { label: "Reset sizes".into(), check: None, act: Do::ResetSizes, keep: true });
         if islands {
+            v.push(Item::Row { label: "Reset islands to 100%".into(), check: None, act: Do::ResetIslands, keep: true });
+        }
+        if islands {
             v.push(Item::Head("Show".into()));
             for i in [Island::Disk, Island::Memory, Island::Cpu, Island::Network] {
                 v.push(check(island_name(i), c.bar.order.contains(&i), Do::Show(i)));
@@ -440,6 +445,9 @@ impl App {
         let theme = |n: &str, t| (n.to_string(), c.look.theme == t, Do::Theme(t));
         v.push(Item::Choice { label: "Colours".into(), of: vec![theme("Plasma", Theme::Auto), theme("Dark", Theme::Dark), theme("Light", Theme::Light), theme("Custom…", Theme::Custom)] });
         v.push(check("Icons grow under the pointer", if islands { c.bar.magnify } else { c.dock.magnification }, Do::Magnify));
+        if islands && c.bar.magnify {
+            v.push(step("Magnified icons", pct(c.bar.magnified), Do::Magnified(-0.05), Do::Magnified(0.05)));
+        }
         if islands {
             v.push(check("Stack apps in two rows when they do not fit", c.bar.two_rows, Do::TwoRows));
         }
@@ -743,12 +751,33 @@ impl App {
                 save(self);
             }
             Do::Size(Some(i), d) => {
-                let v = ((self.island_size(i) + d) * 20.0).round() / 20.0;
+                let v = ((self.island_height(i) + d) * 20.0).round() / 20.0;
                 if (v - 1.0).abs() < 1e-3 {
-                    self.cfg.bar.sizes.remove(i.key());
+                    self.cfg.bar.heights.remove(i.key());
                 } else {
-                    self.cfg.bar.sizes.insert(i.key().into(), v);
+                    self.cfg.bar.heights.insert(i.key().into(), v);
                 }
+                self.cfg.bar.sizes.remove(i.key());
+                save(self);
+            }
+            Do::Height(i, d) => {
+                let v = ((self.island_height(i) + d) * 20.0).round() / 20.0;
+                if (v - 1.0).abs() < 1e-3 {
+                    self.cfg.bar.heights.remove(i.key());
+                } else {
+                    self.cfg.bar.heights.insert(i.key().into(), v);
+                }
+                self.cfg.bar.sizes.remove(i.key());
+                save(self);
+            }
+            Do::Length(i, d) => {
+                let v = ((self.island_length(i) + d) * 20.0).round() / 20.0;
+                if (v - 1.0).abs() < 1e-3 {
+                    self.cfg.bar.lengths.remove(i.key());
+                } else {
+                    self.cfg.bar.lengths.insert(i.key().into(), v);
+                }
+                self.cfg.bar.sizes.remove(i.key());
                 save(self);
             }
             Do::Gap(d) => {
@@ -794,6 +823,14 @@ impl App {
                 self.cfg.look.scale = 1.0;
                 self.cfg.bar.gap = 8.0;
                 self.cfg.bar.sizes.clear();
+                self.cfg.bar.heights.clear();
+                self.cfg.bar.lengths.clear();
+                save(self);
+            }
+            Do::ResetIslands => {
+                self.cfg.bar.sizes.clear();
+                self.cfg.bar.heights.clear();
+                self.cfg.bar.lengths.clear();
                 save(self);
             }
             Do::Show(i) => {
@@ -816,6 +853,10 @@ impl App {
                 } else {
                     self.cfg.bar.magnify = !self.cfg.bar.magnify;
                 }
+                save(self);
+            }
+            Do::Magnified(d) => {
+                self.cfg.bar.magnified = ((self.cfg.bar.magnified + d) * 20.0).round() / 20.0;
                 save(self);
             }
             Do::Reserve => {
@@ -890,6 +931,8 @@ impl App {
                 let i = Island::plugin(&id);
                 self.cfg.bar.order.retain(|x| *x != i);
                 self.cfg.bar.sizes.remove(i.key());
+                self.cfg.bar.heights.remove(i.key());
+                self.cfg.bar.lengths.remove(i.key());
                 self.cfg.bar.inside.retain(|k, at| *k != id && at != i.key());
                 save(self);
             }

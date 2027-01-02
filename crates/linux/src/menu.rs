@@ -32,6 +32,10 @@ pub enum Do {
     Previous,
     /// The whole bar, or one island, by a step (+0.05 or -0.05).
     Size(Option<Island>, f32),
+    /// One island's height, by a step.
+    Height(Island, f32),
+    /// One island's length, by a step.
+    Length(Island, f32),
     Gap(f32),
     /// The outline of one bubble or of all of them; none gives one back what the others have.
     Shape(Option<Island>, Option<Form>),
@@ -42,9 +46,13 @@ pub enum Do {
     /// An island one place to the left (-1) or right (1).
     Move(Island, i32),
     ResetSizes,
+    /// Every island back to 100% height and length.
+    ResetIslands,
     Show(Island),
     Style(BarStyle),
     Magnify,
+    /// How large island icons grow under the pointer, by a step.
+    Magnified(f32),
     Reserve,
     /// Stack apps into two rows when they do not fit in one.
     TwoRows,
