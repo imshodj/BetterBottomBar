@@ -27,6 +27,54 @@ choice!(
     Trim { Thin, Moulding }
 );
 choice!(Theme { Dark, Light, Auto, Custom });
+choice!(
+    /// Lights that run around each island's edge. Off leaves the theme's own edge colour.
+    Rgb { Off, Flow, Chase, Cycle, Rainbow, Breathe, Sparkle, Gradient, Pulse, Theater, Scanner, Meteor, Comet, Sinelon, Ripple, Bpm, Fire }
+);
+impl Rgb {
+    pub fn name(self) -> &'static str {
+        match self {
+            Rgb::Off => "Off",
+            Rgb::Flow => "Flow",
+            Rgb::Chase => "Chase",
+            Rgb::Cycle => "Cycle",
+            Rgb::Rainbow => "Rainbow",
+            Rgb::Breathe => "Breathe",
+            Rgb::Sparkle => "Sparkle",
+            Rgb::Gradient => "Gradient",
+            Rgb::Pulse => "Pulse",
+            Rgb::Theater => "Theater",
+            Rgb::Scanner => "Larson",
+            Rgb::Meteor => "Meteor",
+            Rgb::Comet => "Comet",
+            Rgb::Sinelon => "Sinelon",
+            Rgb::Ripple => "Ripple",
+            Rgb::Bpm => "BPM",
+            Rgb::Fire => "Fire 2012",
+        }
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Rgb::Off => "off",
+            Rgb::Flow => "flow",
+            Rgb::Chase => "chase",
+            Rgb::Cycle => "cycle",
+            Rgb::Rainbow => "rainbow",
+            Rgb::Breathe => "breathe",
+            Rgb::Sparkle => "sparkle",
+            Rgb::Gradient => "gradient",
+            Rgb::Pulse => "pulse",
+            Rgb::Theater => "theater",
+            Rgb::Scanner => "scanner",
+            Rgb::Meteor => "meteor",
+            Rgb::Comet => "comet",
+            Rgb::Sinelon => "sinelon",
+            Rgb::Ripple => "ripple",
+            Rgb::Bpm => "bpm",
+            Rgb::Fire => "fire",
+        }
+    }
+}
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -174,6 +222,10 @@ pub struct Look {
     pub speed: MotionSpeed,
     /// Everything on the bar at once, 0.5 – 2.5, on top of `general.size`.
     pub scale: f32,
+    /// Colour running around each island's edge. Off unless asked.
+    pub edge_lights: Rgb,
+    /// How fast those lights move, 0.25 – 3. The usual is 1.
+    pub edge_speed: f32,
     /// Those of `Theme::Custom`, and the last ones put together by hand, to come back to.
     pub colours: Colours,
     pub mine: Colours,
@@ -197,7 +249,12 @@ pub struct Bar {
     /// Space between the islands, 0 – 64.
     pub gap: f32,
     /// Each island's own size, by name (`cpu`, `pill`, …), 0.5 – 2.5; missing ones are 1.
+    /// Older files keep one number for both; `heights` and `lengths` take over when they are set.
     pub sizes: BTreeMap<String, f32>,
+    /// Each island's height, by name, 0.5 – 2.5; missing ones follow `sizes`, then 1.
+    pub heights: BTreeMap<String, f32>,
+    /// Each island's length, by name, 0.5 – 2.5; missing ones follow `sizes`, then 1.
+    pub lengths: BTreeMap<String, f32>,
     /// The outline of every island, and of those that have their own, by name.
     pub shape: Form,
     pub shapes: BTreeMap<String, Form>,
@@ -210,12 +267,18 @@ pub struct Bar {
     pub screens: Vec<String>,
     pub reserve_space: bool,
     pub magnify: bool,
+    /// How large an app icon grows under the pointer, 1 – 2. The usual is 1.24.
+    pub magnified: f32,
+    /// Stack apps into two rows when they do not fit in one. Off unless asked.
+    pub two_rows: bool,
     /// App ids. `None` until the first change: then a few usual ones are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     /// Plugins drawn inside another island instead of one of their own: the plugin's id and the island's name.
     pub inside: BTreeMap<String, String>,
+    /// See open windows, their titles and which one is in front; without it only pinned apps show.
+    pub watch_windows: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -235,6 +298,8 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             scale: 1.0,
+            edge_lights: Rgb::Off,
+            edge_speed: 1.0,
             colours: Colours::default(),
             mine: Colours::default(),
         }
@@ -247,6 +312,8 @@ impl Default for Bar {
             style: BarStyle::Islands,
             gap: 8.0,
             sizes: BTreeMap::new(),
+            heights: BTreeMap::new(),
+            lengths: BTreeMap::new(),
             shape: Form::Pill,
             shapes: BTreeMap::new(),
             corner: 0.6,
@@ -255,10 +322,13 @@ impl Default for Bar {
             screens: vec![],
             reserve_space: true,
             magnify: true,
+            magnified: 1.24,
+            two_rows: false,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             inside: BTreeMap::new(),
+            watch_windows: true,
         }
     }
 }
@@ -305,11 +375,20 @@ impl Config {
         }
         self.bar.gap = if self.bar.gap.is_finite() { self.bar.gap.clamp(0.0, 64.0) } else { 8.0 };
         self.bar.corner = if self.bar.corner.is_finite() { self.bar.corner.clamp(0.1, 1.0) } else { 0.6 };
-        self.bar.sizes.retain(|_, v| v.is_finite());
-        for v in self.bar.sizes.values_mut() {
-            *v = v.clamp(0.5, 2.5);
+        self.bar.magnified = if self.bar.magnified.is_finite() { self.bar.magnified.clamp(1.0, 2.0) } else { 1.24 };
+        for map in [&mut self.bar.sizes, &mut self.bar.heights, &mut self.bar.lengths] {
+            map.retain(|_, v| v.is_finite());
+            for v in map.values_mut() {
+                *v = v.clamp(0.5, 2.5);
+            }
+        }
+        // An older file has one size for both; copy it across so a later save keeps the look.
+        for (k, v) in self.bar.sizes.clone() {
+            self.bar.heights.entry(k.clone()).or_insert(v);
+            self.bar.lengths.entry(k).or_insert(v);
         }
         self.look.scale = if self.look.scale.is_finite() { self.look.scale.clamp(0.5, 2.5) } else { 1.0 };
+        self.look.edge_speed = if self.look.edge_speed.is_finite() { self.look.edge_speed.clamp(0.25, 3.0) } else { 1.0 };
         self.dock.tile = self.dock.tile.clamp(24, 128);
         self.dock.magnified = self.dock.magnified.clamp(24, 160);
     }
@@ -352,7 +431,11 @@ mod tests {
         assert!(c.bar.order.contains(&Island::plugin("discord")) && c.bar.order.contains(&Island::Cpu));
         assert_eq!(Island::plugin("discord").plugin_id(), Some("discord"));
         assert_eq!(c.bar.sizes[Island::plugin("discord").key()], 1.2);
+        assert_eq!(c.bar.heights[Island::plugin("discord").key()], 1.2);
+        assert_eq!(c.bar.lengths[Island::plugin("discord").key()], 1.2);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        let c = Config::parse("[bar.heights]\npill = 1.1\n[bar.lengths]\npill = 1.4\n");
+        assert_eq!((c.bar.heights["pill"], c.bar.lengths["pill"]), (1.1, 1.4));
         for i in Island::ALL {
             assert_eq!(Island::from_key(i.key()), Some(*i));
         }
@@ -362,8 +445,16 @@ mod tests {
         let c = Config::parse("[bar]\nshape = \"hexagon\"\ncorner = 7.0\n[bar.shapes]\ncpu = \"leaf\"\n");
         assert_eq!((c.bar.shape, c.bar.shapes["cpu"], c.bar.corner), (Form::Hexagon, Form::Leaf, 1.0));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
-        let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\n");
-        assert_eq!((c.bar.shape, c.bar.gap), (Form::Pill, 3.0));
+        let c = Config::parse("[bar]\nshape = \"banana\"\ngap = 3.0\ntwo_rows = true\nmagnified = 9.0\n");
+        assert_eq!((c.bar.shape, c.bar.gap, c.bar.two_rows, c.bar.magnified), (Form::Pill, 3.0, true, 2.0));
+        assert!(!Config::default().bar.two_rows);
+        assert!(c.bar.watch_windows, "a file from before the switch keeps showing what is open");
+        assert!(!Config::parse("[bar]\nwatch_windows = false\n").bar.watch_windows);
+        assert_eq!(Config::default().bar.magnified, 1.24);
+        let c = Config::parse("[look]\nedge_lights = \"flow\"\nedge_speed = 9.0\n");
+        assert_eq!((c.look.edge_lights, c.look.edge_speed), (Rgb::Flow, 3.0));
+        assert_eq!(Config::parse("[look]\nedge_lights = \"sparkle\"\n").look.edge_lights, Rgb::Sparkle);
+        assert_eq!(Config::default().look.edge_lights, Rgb::Off);
     }
     #[test]
     fn a_theme_of_ones_own() {

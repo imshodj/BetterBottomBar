@@ -21,7 +21,7 @@ mod trim;
 
 use bar::{Act, Built, Draw, Spot, Task, View};
 use bbb_core::color::Palette;
-use bbb_core::config::{BarStyle, Config, Form, Island, Theme};
+use bbb_core::config::{BarStyle, Config, Form, Island, Rgb, Theme};
 use bbb_core::{rect, Rect};
 use bbb_motion::{Animated, Motion};
 use smithay_client_toolkit::{
@@ -62,6 +62,8 @@ use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const BTN_MIDDLE: u32 = 0x112;
+/// Edge lights move this often, and no more: a screen of 240 Hz would have them cost eight times as much.
+const LIGHT: Duration = Duration::from_millis(33);
 
 /// One screen's bar.
 struct Out {
@@ -77,6 +79,26 @@ struct Out {
     waiting: bool,
     spots: Vec<Spot>,
     shape: Shape,
+    /// The bar without its edge lights, while nothing but those changes.
+    still: Option<Still>,
+    /// When the edge lights were last painted.
+    lit: Instant,
+}
+
+/// A painted bar and where its edge lights go.
+struct Still {
+    pm: Pixmap,
+    rims: Vec<Rim>,
+}
+
+/// One island's edge, for the lights that run around it.
+struct Rim {
+    island: Island,
+    r: Rect,
+    form: outline::Outline,
+    wide: f32,
+    /// How far along the bar it is, so neighbours are not in step.
+    ahead: f32,
 }
 
 pub struct App {
@@ -96,6 +118,8 @@ pub struct App {
     cfg: Config,
     pal: Palette,
     motion: Motion,
+    /// When the edge lights started, so their phase does not jump.
+    lit: Instant,
     fonts: paint::Fonts,
     cache: paint::Cache,
     icons: desk::Icons,
@@ -110,6 +134,8 @@ pub struct App {
     media: std::sync::mpsc::Sender<sources::MediaCmd>,
 
     widths: HashMap<Island, Animated>,
+    /// One, or two while apps are stacked because they do not fit.
+    apps_rows: u32,
     anims: HashMap<String, Animated>,
     hover: Option<(usize, String)>,
     pressed: Option<String>,
@@ -118,6 +144,12 @@ pub struct App {
     starting: HashMap<String, Instant>,
     resizing: Option<dock::Resize>,
     scaling: Option<Scaling>,
+    /// While an island is dragged sideways: which one, and the centres of the islands when the drag began.
+    reorder: Option<(Island, Vec<(Island, f32)>)>,
+    /// Fire 2012 heat along each island, kept from one frame to the next.
+    heats: HashMap<Island, Vec<u8>>,
+    /// How many steps that fire has burnt.
+    burnt: u32,
     enter_serial: u32,
     cursor_now: Option<Cursor>,
     dock_pointer: f32,
@@ -162,9 +194,13 @@ impl App {
         (self.cfg.general.size.factor() * self.cfg.look.scale).clamp(0.4, 3.5)
     }
 
-    /// An island's own size, on top of the zoom.
-    fn island_size(&self, i: Island) -> f32 {
-        self.cfg.bar.sizes.get(i.key()).copied().unwrap_or(1.0)
+    /// An island's own height, on top of the zoom.
+    fn island_height(&self, i: Island) -> f32 {
+        self.cfg.bar.heights.get(i.key()).or_else(|| self.cfg.bar.sizes.get(i.key())).copied().unwrap_or(1.0)
+    }
+    /// An island's own length, on top of the zoom.
+    fn island_length(&self, i: Island) -> f32 {
+        self.cfg.bar.lengths.get(i.key()).or_else(|| self.cfg.bar.sizes.get(i.key())).copied().unwrap_or(1.0)
     }
     fn islands_shown(&self) -> Vec<Island> {
         self.cfg.bar.order.iter().copied().filter(|i| i.plugin_id().is_none_or(|id| self.plugs.visible(id) && !self.is_guest(id))).collect()
@@ -175,11 +211,11 @@ impl App {
     }
     /// The strip the islands sit in, in bar units: the tallest of them and a margin.
     fn strip(&self) -> f32 {
-        let tallest = self.islands_shown().iter().map(|i| (bar::base_h(*i) + 2.0 * theme::frame(&self.cfg)) * self.island_size(*i)).fold(0.0, f32::max);
+        let tallest = self.islands_shown().iter().map(|i| (bar::base_h(*i, self.apps_rows) + 2.0 * theme::frame(&self.cfg)) * self.island_height(*i)).fold(0.0, f32::max);
         tallest + bar::MARGIN * 2.0 - 4.0
     }
     fn islands_height(&self) -> f32 {
-        self.strip() + bar::HEADROOM * self.island_size(Island::Apps)
+        self.strip() + bar::headroom(self.cfg.bar.magnify, self.cfg.bar.magnified) * self.island_height(Island::Apps)
     }
 
     /// How tall the surface is, in logical pixels.
@@ -285,6 +321,7 @@ impl App {
             self.at = None;
             self.pressed = None;
             self.scaling = None;
+            self.reorder = None;
             self.resizing = None;
             self.outs.retain(|o| {
                 let stays = screens.contains(&o.output);
@@ -314,7 +351,22 @@ impl App {
         layer.wl_surface().set_buffer_scale(scale);
         let effect = self.effects.as_ref().map(|m| m.get_background_effect(layer.wl_surface(), qh, Fx));
         layer.commit();
-        self.outs.push(Out { output, layer, pool: None, effect, w: 0, h: 0, scale, configured: false, dirty: true, waiting: false, spots: vec![], shape: Shape::default() });
+        self.outs.push(Out {
+            output,
+            layer,
+            pool: None,
+            effect,
+            w: 0,
+            h: 0,
+            scale,
+            configured: false,
+            dirty: true,
+            waiting: false,
+            spots: vec![],
+            shape: Shape::default(),
+            still: None,
+            lit: Instant::now(),
+        });
     }
 
     fn view_tasks(&self) -> Vec<Task> {
@@ -446,6 +498,53 @@ impl App {
         self.anims.values().any(|a| !a.settled(now)) || self.widths.values().any(|a| !a.settled(now)) || (self.bounces() && !self.starting.is_empty())
     }
 
+    /// Whether lights run around the islands, and have to be painted again and again.
+    fn lights_run(&self) -> bool {
+        self.cfg.bar.style == BarStyle::Islands && self.cfg.look.edge_lights != Rgb::Off && !self.motion.reduced
+    }
+
+    /// How long until a screen that can be drawn on is due its next light. One that is covered or off is
+    /// not waited for: its frame callback comes once it shows again.
+    fn lights_due(&self, now: Instant) -> Option<Duration> {
+        if !self.lights_run() {
+            return None;
+        }
+        self.outs.iter().filter(|o| o.configured && !o.waiting).map(|o| LIGHT.saturating_sub(now.duration_since(o.lit))).min()
+    }
+
+    /// Lets the fire burn on to where it is by now.
+    fn burn(&mut self, now: Instant) {
+        if self.cfg.look.edge_lights != Rgb::Fire {
+            self.heats.clear();
+            self.burnt = 0;
+            return;
+        }
+        let due = (now.duration_since(self.lit).as_secs_f32() * self.cfg.look.edge_speed * 30.0) as u32;
+        // After a pause it does not make up for what it missed.
+        let steps = if self.motion.reduced { 0 } else { due.wrapping_sub(self.burnt).min(6) };
+        for (n, i) in self.islands_shown().into_iter().enumerate() {
+            // A new one burns long enough to have caught.
+            let fresh = !self.heats.contains_key(&i);
+            let heat = self.heats.entry(i).or_insert_with(|| vec![0; 40]);
+            for s in 0..if fresh { 90 } else { steps } {
+                paint::step_fire(heat, due.wrapping_add(s).wrapping_mul(31).wrapping_add(n as u32 * 7919));
+            }
+        }
+        self.burnt = due;
+    }
+
+    /// The lights around every island, on top of what `pm` holds.
+    fn paint_lights(&mut self, pm: &mut Pixmap, k: f32, rims: &[Rim], now: Instant) {
+        // One lap of the rainbow every few seconds; reduced motion holds the pattern still.
+        let speed = if self.motion.reduced { 0.0 } else { self.cfg.look.edge_speed };
+        let phase = now.duration_since(self.lit).as_secs_f32() * speed * 0.18;
+        let mut p = paint::Painter { pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
+        for e in rims {
+            let heat = self.heats.get(&e.island).map(Vec::as_slice).unwrap_or(&[]);
+            p.edge_lights(e.r, e.form, phase + e.ahead, self.cfg.look.edge_lights, e.wide, self.pal.rim, self.pal.accent, heat);
+        }
+    }
+
     fn bounces(&self) -> bool {
         self.cfg.dock.bounce && !self.motion.reduced
     }
@@ -481,11 +580,19 @@ impl App {
         let now = Instant::now();
         let moving = self.moving(now);
         self.land(now);
+        if self.cfg.bar.style == BarStyle::Islands {
+            self.settle_app_rows();
+        }
         // Anything still settling keeps its screen drawing until it has.
         for i in 0..self.outs.len() {
             let o = &self.outs[i];
-            if o.configured && !o.waiting && (o.dirty || moving) {
-                self.draw(i, qh);
+            if !o.configured || o.waiting {
+                continue;
+            }
+            if o.dirty || moving {
+                self.draw(i, qh, false);
+            } else if self.lights_run() && now.duration_since(o.lit) >= LIGHT {
+                self.draw(i, qh, true);
             }
         }
         self.draw_menu();
@@ -493,7 +600,8 @@ impl App {
         self.draw_panel();
     }
 
-    fn draw(&mut self, oi: usize, qh: &QueueHandle<Self>) {
+    /// Draws a screen's bar; with `lights` only its edge lights have moved since the last time.
+    fn draw(&mut self, oi: usize, qh: &QueueHandle<Self>, lights: bool) {
         let now = Instant::now();
         let debug = std::env::var_os("BBB_DEBUG").is_some();
         let (lw, scale) = (self.outs[oi].w as f32, self.outs[oi].scale.max(1));
@@ -503,19 +611,39 @@ impl App {
         let k = scale as f32 * z;
         let (w, h) = (lw / z, lh as f32 / z);
         let (pw, ph) = ((lw * scale as f32) as u32, lh * scale as u32);
-        let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
-        let (spots, shape) = match self.cfg.bar.style {
-            BarStyle::Dock => self.paint_dock(oi, &mut pm, k, w, h, now),
-            BarStyle::Islands => self.paint_islands(&mut pm, k, w, h, now),
+        self.burn(now);
+        let still = self.outs[oi].still.take().filter(|s| lights && (s.pm.width(), s.pm.height()) == (pw.max(1), ph.max(1)));
+        let pm = if let Some(s) = still {
+            let mut pm = s.pm.clone();
+            self.paint_lights(&mut pm, k, &s.rims, now);
+            self.outs[oi].still = Some(s);
+            pm
+        } else {
+            let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
+            let (spots, shape, rims) = match self.cfg.bar.style {
+                BarStyle::Dock => {
+                    let (spots, shape) = self.paint_dock(oi, &mut pm, k, w, h, now);
+                    (spots, shape, vec![])
+                }
+                BarStyle::Islands => self.paint_islands(&mut pm, k, w, h, now),
+            };
+            if !rims.is_empty() {
+                let bare = self.lights_run().then(|| pm.clone());
+                self.paint_lights(&mut pm, k, &rims, now);
+                self.outs[oi].still = bare.map(|pm| Still { pm, rims });
+            }
+            let o = &mut self.outs[oi];
+            if o.shape != shape {
+                set_regions(&self.compositor, o, &shape, z);
+                o.shape = shape;
+            }
+            o.spots = spots;
+            o.dirty = false;
+            pm
         };
 
         let o = &mut self.outs[oi];
-        if o.shape != shape {
-            set_regions(&self.compositor, o, &shape, z);
-            o.shape = shape;
-        }
-        o.spots = spots;
-        o.dirty = false;
+        o.lit = now;
         let pool = o.pool.get_or_insert_with(|| SlotPool::new((pw * ph * 4) as usize, &self.shm).expect("shared memory"));
         let Ok((buffer, canvas)) = pool.create_buffer(pw as i32, ph as i32, pw as i32 * 4, wl_shm::Format::Argb8888) else { return };
         to_wayland(canvas, &pm);
@@ -531,20 +659,37 @@ impl App {
         }
     }
 
-    /// The islands side by side.
-    fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape) {
+    /// Height follows the apps: two rows only when that option is on and they do not fit.
+    fn settle_app_rows(&mut self) {
+        let mut rows = 1;
+        if self.cfg.bar.two_rows {
+            let z = self.zoom();
+            let screens: Vec<(f32, f32)> = self.outs.iter().filter(|o| o.configured && o.w > 0).map(|o| (o.w as f32 / z, o.scale.max(1) as f32 * z)).collect();
+            for (w, k) in screens {
+                rows = rows.max(self.measure_islands(k, w).3);
+            }
+        }
+        if rows != self.apps_rows {
+            self.apps_rows = rows;
+            self.fit_layers();
+        }
+    }
+
+    /// Measure the islands, then tighten or stack the apps until the row fits.
+    fn measure_islands(&mut self, k: f32, w: f32) -> (Vec<(Island, Built)>, HashMap<Island, f32>, f32, u32) {
         let tasks = self.view_tasks();
         let order = self.islands_shown();
-        let sizes: HashMap<Island, f32> = order.iter().map(|i| (*i, self.island_size(*i))).collect();
+        let sizes: HashMap<Island, f32> = order.iter().map(|i| (*i, self.island_length(*i))).collect();
+        let heights: HashMap<Island, f32> = order.iter().map(|i| (*i, self.island_height(*i))).collect();
         let gap = self.cfg.bar.gap;
-        // Measure first with every app, then leave out what does not fit.
         let mut built: Vec<(Island, Built)> = vec![];
         let mut slot = bar::SLOT;
         let mut apps_shown: Vec<usize> = (0..tasks.len()).collect();
+        let mut rows = 1u32;
         // What is open stays; pins that are not make room for it.
         let matters: Vec<u8> = tasks.iter().map(|t| if t.active { 0 } else { 2 - (!t.windows.is_empty() || self.starting.contains_key(&t.id)) as u8 }).collect();
         let player_icon = self.track.as_ref().and_then(|t| self.apps.all.get(&t.app).or_else(|| self.apps.for_window(&t.app))).map(|a| a.icon.clone()).unwrap_or_default();
-        for pass in 0..2 {
+        for pass in 0..3 {
             let view = View {
                 cfg: &self.cfg,
                 pal: self.pal,
@@ -555,24 +700,63 @@ impl App {
                 tasks: &tasks,
                 apps_shown: &apps_shown,
                 slot,
+                apps_rows: rows,
                 local: self.local_now(),
                 name: &self.name,
                 player_icon: &player_icon,
                 plugins: &self.plugs,
                 installed: &self.apps,
             };
-            built = order.iter().map(|i| (*i, bar::build(&view, &mut self.fonts, &mut self.icons, k * sizes[i], *i))).collect();
+            built = order.iter().map(|i| (*i, bar::build(&view, &mut self.fonts, &mut self.icons, k * heights[i], *i))).collect();
             let total: f32 = built.iter().map(|b| b.1.w * sizes[&b.0] + gap).sum::<f32>() - gap;
-            if pass == 0 && total > w - 2.0 * bar::MARGIN {
-                let others = total - built.iter().find(|b| b.0 == Island::Apps).map_or(0.0, |b| b.1.w * sizes[&b.0]);
-                let room = (w - 2.0 * bar::MARGIN - others) / sizes.get(&Island::Apps).copied().unwrap_or(1.0);
+            if total <= w - 2.0 * bar::MARGIN || pass == 2 {
+                break;
+            }
+            let others = total - built.iter().find(|b| b.0 == Island::Apps).map_or(0.0, |b| b.1.w * sizes[&b.0]);
+            let room = (w - 2.0 * bar::MARGIN - others) / sizes.get(&Island::Apps).copied().unwrap_or(1.0);
+            // Comfortable icons that do not fit one row stack, when that is allowed, before anything is squeezed or hidden.
+            if self.cfg.bar.two_rows && rows == 1 {
+                rows = 2;
+                slot = bar::SLOT;
+                apps_shown = (0..tasks.len()).collect();
+                continue;
+            }
+            if rows == 1 {
                 // Closer together first; only then are some left out.
                 slot = ((room - 10.0) / (tasks.len() + 1) as f32).clamp(bar::TIGHT, bar::SLOT);
                 apps_shown = bbb_core::layout::keep(&matters, bbb_core::layout::fit_apps(tasks.len() + 1, slot, 10.0, room + 0.1).saturating_sub(1));
             } else {
-                break;
+                let more = apps_shown.len() < tasks.len();
+                let n = 1 + apps_shown.len() + more as usize;
+                let cols = n.div_ceil(rows as usize).max(1);
+                let chrome = built.iter().find(|b| b.0 == Island::Apps).map_or(10.0, |b| (b.1.w - cols as f32 * slot).max(0.0));
+                let count = tasks.len() + 1;
+                let cols_at = |s: f32| ((room - chrome) / s).floor().max(1.0) as usize;
+                if cols_at(bar::SLOT) * 2 >= count {
+                    slot = bar::SLOT;
+                    apps_shown = (0..tasks.len()).collect();
+                } else if cols_at(bar::TIGHT) * 2 >= count {
+                    let need = count.div_ceil(2);
+                    slot = ((room - chrome) / need as f32).clamp(bar::TIGHT, bar::SLOT);
+                    apps_shown = (0..tasks.len()).collect();
+                } else {
+                    slot = bar::TIGHT;
+                    apps_shown = bbb_core::layout::keep(&matters, bbb_core::layout::fit_apps_rows(count, slot, chrome, room + 0.1, 2).saturating_sub(1));
+                }
             }
         }
+        (built, sizes, slot, rows)
+    }
+
+    /// The islands side by side. Their edge lights are left to paint, unless an icon has grown over them:
+    /// then they are under it already.
+    fn paint_islands(&mut self, pm: &mut Pixmap, k: f32, w: f32, h: f32, now: Instant) -> (Vec<Spot>, Shape, Vec<Rim>) {
+        let (mut built, sizes, _, rows) = self.measure_islands(k, w);
+        if rows != self.apps_rows {
+            self.apps_rows = rows;
+        }
+        let heights: HashMap<Island, f32> = built.iter().map(|(i, _)| (*i, self.island_height(*i))).collect();
+        let gap = self.cfg.bar.gap;
         // Widths move on springs, so an island that grows pushes the others aside smoothly.
         let mut items = vec![];
         for (i, b) in &built {
@@ -610,12 +794,15 @@ impl App {
         let mut shape = Shape::default();
         let pal = self.pal;
         let mut sprites = vec![];
+        let mut rims = vec![];
         let lifts: HashMap<String, f32> = self.starting.keys().map(|id| (id.clone(), self.bounce(id, now))).collect();
         {
             let mut p = paint::Painter { pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
-            for ((slot, (left, right)), (id, b)) in placed.iter().zip(&over).zip(&built) {
+            for ((slot, (left, right)), (id, b)) in placed.iter().zip(&over).zip(&mut built) {
                 let pl = rect(slot.x - left, 0.0, slot.w + left + right, 0.0);
-                let sz = sizes[id];
+                let sz = heights[id];
+                let len = sizes[id];
+                b.stretch_x(len / sz.max(0.01));
                 let ih = b.full() * sz;
                 let y = middle - ih / 2.0;
                 let r = rect(pl.x, y, pl.w, ih);
@@ -645,6 +832,12 @@ impl App {
                     bar::paint(&mut ip, b, (0.0, b.frame));
                 }
                 p.cover_at(&mut inner, r, form.scaled(sz));
+                if self.cfg.look.edge_lights != Rgb::Off {
+                    let mould = theme::trim(&self.cfg, sz).is_some();
+                    let (inset, wide) = if mould { (1.6 * sz, 2.4 * sz) } else { (0.4 * sz, 1.5 * sz) };
+                    let edge = rect(r.x + inset, r.y + inset, (r.w - 2.0 * inset).max(1.0), (r.h - 2.0 * inset).max(1.0));
+                    rims.push(Rim { island: *id, r: edge, form: form.scaled(sz), wide, ahead: pl.x / 420.0 });
+                }
                 let at = |q: Rect| rect(pl.x + q.x * sz, y + (q.y + b.frame) * sz, q.w * sz, q.h * sz);
                 for s in &b.spots {
                     spots.push(Spot { r: at(s.r), radius: s.radius * sz, ..s.clone() });
@@ -661,11 +854,19 @@ impl App {
                 shape.gaps.push(g);
                 shape.input.push(g);
             }
+        }
+        let over = sprites.iter().any(|(s, _, _)| lifts.contains_key(&s.key) || s.magnify && self.cfg.bar.magnify && self.anims.get(&s.key).is_some_and(|a| a.value(now) > 0.01));
+        if over && !rims.is_empty() {
+            self.paint_lights(pm, k, &rims, now);
+            rims.clear();
+        }
+        {
+            let mut p = paint::Painter { pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
             // Icons above the glass: they grow towards the pointer and may leave the island to do it.
             for (s, r, sz) in sprites {
                 let hover = self.anims.get(&s.key).map_or(0.0, |a| a.value(now));
                 let press = self.anims.get(&format!("press:{}", s.key)).map_or(0.0, |a| a.value(now));
-                let grow = if s.magnify && self.cfg.bar.magnify { 1.0 + 0.24 * hover } else { 1.0 } - 0.12 * press;
+                let grow = if s.magnify && self.cfg.bar.magnify { 1.0 + (self.cfg.bar.magnified - 1.0) * hover } else { 1.0 } - 0.12 * press;
                 // It stands on the ground: growing lifts its top, not its bottom.
                 let lift = (grow - 1.0) * r.h / 2.0 + lifts.get(&s.key).copied().unwrap_or(0.0) * bar::BOUNCE * sz;
                 let at = r.offset(0.0, -lift);
@@ -689,7 +890,7 @@ impl App {
             }
         }
 
-        (spots, shape)
+        (spots, shape, rims)
     }
 
     fn spot_at(&self, oi: usize, x: f32, y: f32) -> Option<&Spot> {
@@ -966,6 +1167,9 @@ impl PointerHandler for App {
                 PointerEventKind::Leave { .. } => {
                     self.at = None;
                     self.pressed = None;
+                    if self.scaling.is_none() {
+                        self.reorder = None;
+                    }
                     self.hover_to(None);
                     continue;
                 }
@@ -1005,10 +1209,11 @@ impl PointerHandler for App {
                         let target = if sh.gaps.iter().any(|g| g.contains(x, y)) { Some(Grab::Gap) } else { sh.islands.iter().find(|(_, r)| r.contains(x, y)).map(|(i, _)| Grab::Island(*i)) };
                         if let Some(target) = target {
                             let from_value = match target {
-                                Grab::Island(i) => self.island_size(i),
+                                Grab::Island(i) => self.island_height(i),
                                 Grab::Gap => self.cfg.bar.gap,
                             };
                             let (exclusive, max_h) = (self.exclusive(), self.surface_height());
+                            self.reorder = None;
                             self.scaling = Some(Scaling { target, from_bottom: logical_bottom, from_x: x, from_zoom: self.zoom(), from_value, sideways: false, moved: false, exclusive, max_h });
                         }
                     }
@@ -1022,6 +1227,7 @@ impl PointerHandler for App {
                 }
                 PointerEventKind::Release { button, .. } => {
                     if let Some(sc) = self.scaling.take() {
+                        self.reorder = None;
                         if sc.moved {
                             let _ = self.cfg.save(&config_path());
                             self.fit_layers();
@@ -1073,8 +1279,14 @@ impl App {
             }
             // A drag, not a click: whatever was pressed lets go.
             sc.moved = true;
-            sc.sideways = matches!(sc.target, Grab::Gap) && dx.abs() > dy.abs();
+            sc.sideways = dx.abs() > dy.abs() && matches!(sc.target, Grab::Gap | Grab::Island(_));
             self.scaling = Some(sc);
+            if sc.sideways {
+                if let (Grab::Island(i), Some((oi, _, _))) = (sc.target, self.at) {
+                    let slots = self.outs.get(oi).map(|o| o.shape.islands.iter().map(|(id, r)| (*id, r.x + r.w / 2.0)).collect()).unwrap_or_default();
+                    self.reorder = Some((i, slots));
+                }
+            }
             if let Some(k) = self.pressed.take() {
                 self.anims.entry(format!("press:{k}")).or_insert_with(|| Animated::new(0.0)).go(Instant::now(), 0.0, self.motion.bounce());
             }
@@ -1100,16 +1312,21 @@ impl App {
                     self.changed();
                 }
             }
-            (Grab::Island(i), _) => {
+            (Grab::Island(i), true) => {
+                // Sideways: the island takes the place the pointer is over.
+                self.place_island(i, x);
+            }
+            (Grab::Island(i), false) => {
                 // The island is centred on the strip, so its top moves by half of what its height does.
-                let h0 = (bar::base_h(i) + 2.0 * theme::frame(&self.cfg)) * sc.from_value * z;
+                let h0 = (bar::base_h(i, self.apps_rows) + 2.0 * theme::frame(&self.cfg)) * sc.from_value * z;
                 let v = step(sc.from_value * (h0 + 2.0 * dy) / h0).clamp(0.5, 2.5);
-                if (v - self.island_size(i)).abs() > 1e-3 {
+                if (v - self.island_height(i)).abs() > 1e-3 {
                     if (v - 1.0).abs() < 1e-3 {
-                        self.cfg.bar.sizes.remove(i.key());
+                        self.cfg.bar.heights.remove(i.key());
                     } else {
-                        self.cfg.bar.sizes.insert(i.key().to_string(), v);
+                        self.cfg.bar.heights.insert(i.key().to_string(), v);
                     }
+                    self.cfg.bar.sizes.remove(i.key());
                     self.changed();
                 }
             }
@@ -1124,9 +1341,41 @@ impl App {
         }
     }
 
+    /// Put island `i` where the pointer is, among the places the drag started from.
+    fn place_island(&mut self, i: Island, x: f32) {
+        let Some((held, slots)) = self.reorder.clone() else { return };
+        if held != i || slots.is_empty() {
+            return;
+        }
+        let others: Vec<Island> = slots.iter().filter(|(id, _)| *id != i).map(|(id, _)| *id).collect();
+        let to = slots.iter().filter(|(id, cx)| *id != i && x >= *cx).count().min(others.len());
+        let mut shown = others;
+        shown.insert(to, i);
+        if shown == self.islands_shown() {
+            return;
+        }
+        // Islands that are not on the bar keep their place in the order; the rest follow the pointer.
+        let on: std::collections::HashSet<Island> = shown.iter().copied().collect();
+        let mut next = shown.into_iter();
+        let mut order = vec![];
+        for slot in &self.cfg.bar.order {
+            if on.contains(slot) {
+                if let Some(n) = next.next() {
+                    order.push(n);
+                }
+            } else {
+                order.push(*slot);
+            }
+        }
+        order.extend(next);
+        self.cfg.bar.order = order;
+        self.changed();
+    }
+
     /// Arrows where a drag would resize, the usual pointer elsewhere.
     fn update_cursor(&mut self) {
         let want = match self.scaling.filter(|s| s.moved) {
+            Some(s) if s.sideways && matches!(s.target, Grab::Island(_)) => Cursor::Grabbing,
             Some(s) if s.sideways => Cursor::EwResize,
             Some(_) => Cursor::NsResize,
             None => match self.at {
@@ -1280,11 +1529,15 @@ fn set_from_args(args: &[String]) -> bool {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = match a.as_str() {
-            "--scale" | "--style" | "--shape" | "--corners" | "--theme" | "--colour" | "--tile" | "--magnified" | "--gap" | "--size" | "--monitors" => it.next().cloned().unwrap_or_default(),
+            "--scale" | "--style" | "--shape" | "--corners" | "--theme" | "--colour" | "--tile" | "--magnified" | "--gap" | "--size" | "--monitors" | "--edge-lights" | "--edge-speed" => {
+                it.next().cloned().unwrap_or_default()
+            }
             "--reset-sizes" => {
                 cfg.look.scale = 1.0;
                 cfg.bar.gap = 8.0;
                 cfg.bar.sizes.clear();
+                cfg.bar.heights.clear();
+                cfg.bar.lengths.clear();
                 changed = true;
                 continue;
             }
@@ -1302,6 +1555,14 @@ fn set_from_args(args: &[String]) -> bool {
             }
             ("--monitors", v) if !v.is_empty() => cfg.bar.screens = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             ("--gap", v) => cfg.bar.gap = v.parse().unwrap_or(cfg.bar.gap),
+            ("--edge-lights", v) => match Rgb::ALL.iter().copied().find(|m| m.key() == v) {
+                Some(m) => cfg.look.edge_lights = m,
+                None => {
+                    eprintln!("betterbottombar: --edge-lights wants a pattern name, e.g. scanner, theater, fire, meteor (see --help)");
+                    continue;
+                }
+            },
+            ("--edge-speed", v) => cfg.look.edge_speed = v.parse().unwrap_or(cfg.look.edge_speed),
             ("--theme", "plasma") => cfg.look.theme = Theme::Auto,
             ("--theme", "dark") => cfg.look.theme = Theme::Dark,
             ("--theme", "light") => cfg.look.theme = Theme::Light,
@@ -1345,7 +1606,9 @@ fn set_from_args(args: &[String]) -> bool {
                 let (name, n) = v.split_once('=').unwrap();
                 match (Island::ALL.iter().find(|i| i.key() == name), n.parse::<f32>()) {
                     (Some(_), Ok(n)) => {
-                        cfg.bar.sizes.insert(name.to_string(), n);
+                        cfg.bar.sizes.remove(name);
+                        cfg.bar.heights.insert(name.to_string(), n);
+                        cfg.bar.lengths.insert(name.to_string(), n);
                     }
                     _ => {
                         eprintln!("betterbottombar: --size wants island=number, e.g. cpu=1.2 (islands: status pill apps memory cpu disk network)");
@@ -1365,8 +1628,8 @@ fn set_from_args(args: &[String]) -> bool {
         let _ = std::fs::create_dir_all(desk::own_dir());
         match cfg.save(&config_path()) {
             Ok(()) => println!(
-                "style {:?}, scale {}, gap {}, island sizes {:?}, shape {:?} {:?}, theme {:?}",
-                cfg.bar.style, cfg.look.scale, cfg.bar.gap, cfg.bar.sizes, cfg.bar.shape, cfg.bar.shapes, cfg.look.theme
+                "style {:?}, scale {}, gap {}, island heights {:?}, lengths {:?}, shape {:?} {:?}, theme {:?}",
+                cfg.bar.style, cfg.look.scale, cfg.bar.gap, cfg.bar.heights, cfg.bar.lengths, cfg.bar.shape, cfg.bar.shapes, cfg.look.theme
             ),
             Err(e) => eprintln!("betterbottombar: could not write {}: {e}", config_path().display()),
         }
@@ -1563,8 +1826,12 @@ fn main() {
     if effects.is_none() {
         eprintln!("betterbottombar: no ext-background-effect, the glass will not be blurred");
     }
-    let wm = globals.bind::<wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window_management::OrgKdePlasmaWindowManagement, _, _>(&qh, 1..=16, tasks::Manager).ok();
-    if wm.is_none() {
+    let wm = if cfg.bar.watch_windows {
+        globals.bind::<wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window_management::OrgKdePlasmaWindowManagement, _, _>(&qh, 1..=16, tasks::Manager).ok()
+    } else {
+        None
+    };
+    if cfg.bar.watch_windows && wm.is_none() {
         eprintln!("betterbottombar: no Plasma window management, the bar will show pinned apps only");
     }
     let cursor = CursorShapeManager::bind(&globals, &qh).ok();
@@ -1597,6 +1864,7 @@ fn main() {
         cfg,
         pal,
         motion,
+        lit: Instant::now(),
         name: user_name(),
         windows: tasks::Windows { manager: wm, ..Default::default() },
         stats: Default::default(),
@@ -1605,6 +1873,7 @@ fn main() {
         track: None,
         media: media_tx,
         widths: HashMap::new(),
+        apps_rows: 1,
         anims: HashMap::new(),
         hover: None,
         pressed: None,
@@ -1612,6 +1881,9 @@ fn main() {
         starting: HashMap::new(),
         resizing: None,
         scaling: None,
+        reorder: None,
+        heats: HashMap::new(),
+        burnt: 0,
         enter_serial: 0,
         cursor_now: None,
         dock_pointer: 0.0,
@@ -1722,7 +1994,11 @@ fn main() {
 
     while !app.exit {
         // While something moves, wake for its next frame; otherwise sleep until something happens.
-        let wait = if app.moving(Instant::now()) || app.panel_moving(Instant::now()) { Some(Duration::from_millis(4)) } else { app.preview_due() };
+        let wait = if app.moving(Instant::now()) || app.panel_moving(Instant::now()) {
+            Some(Duration::from_millis(4))
+        } else {
+            [app.preview_due(), app.lights_due(Instant::now()), app.menu_due(Instant::now())].into_iter().flatten().min()
+        };
         if app.restart {
             app.exit = true;
         }

@@ -5,7 +5,7 @@ use crate::menu::{self, check, go, notes, row, step, wrap, Do, Item, Menu, Page}
 use crate::plugs;
 use crate::theme::{self, Part};
 use crate::{config_path, desk, motion_of, pins, sources, App, BarStyle};
-use bbb_core::config::{Colours, Form, Island, Theme, Trim};
+use bbb_core::config::{Colours, Form, Island, Rgb, Theme, Trim};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
 use smithay_client_toolkit::shell::xdg::XdgPositioner;
@@ -214,6 +214,19 @@ impl App {
                 v.push(Item::Line);
                 v.push(row("Bar settings…", Do::Settings(island)));
             }
+            Page::Lights => {
+                let l = &self.cfg.look;
+                v.push(Item::Head("Edge lights".into()));
+                for m in Rgb::ALL.iter().copied() {
+                    v.push(check(m.name(), l.edge_lights == m, Do::EdgeLights(m)));
+                }
+                v.push(Item::Line);
+                // Always there, so the rows stay under the pointer; a dash while there are no lights.
+                let value = if l.edge_lights == Rgb::Off { "–".into() } else { format!("{}%", (l.edge_speed * 100.0).round()) };
+                v.push(step("Speed", value, Do::EdgeSpeed(-0.25), Do::EdgeSpeed(0.25)));
+                v.push(Item::Line);
+                v.push(row("Bar settings…", Do::Settings(island)));
+            }
             Page::Shape(own) => {
                 let b = &self.cfg.bar;
                 let one = island.filter(|_| *own);
@@ -413,7 +426,9 @@ impl App {
         let whole = if islands { pct(c.look.scale) } else { format!("{} px", c.dock.tile) };
         v.push(step(if islands { "Whole bar" } else { "Icons" }, whole, Do::Size(None, -0.05), Do::Size(None, 0.05)));
         if let Some(i) = island.filter(|_| islands) {
-            v.push(step(short(&self.called(i), 24), pct(self.island_size(i)), Do::Size(Some(i), -0.05), Do::Size(Some(i), 0.05)));
+            let name = short(&self.called(i), 16);
+            v.push(step(format!("{name} height"), pct(self.island_height(i)), Do::Height(i, -0.05), Do::Height(i, 0.05)));
+            v.push(step(format!("{name} length"), pct(self.island_length(i)), Do::Length(i, -0.05), Do::Length(i, 0.05)));
             v.push(Item::Step {
                 label: format!("Move {}", if i.plugin_id().is_some() { short(&self.called(i), 20) } else { island_name(i).to_lowercase() }),
                 value: String::new(),
@@ -429,6 +444,9 @@ impl App {
         }
         v.push(Item::Row { label: "Reset sizes".into(), check: None, act: Do::ResetSizes, keep: true });
         if islands {
+            v.push(Item::Row { label: "Reset islands to 100%".into(), check: None, act: Do::ResetIslands, keep: true });
+        }
+        if islands {
             v.push(Item::Head("Show".into()));
             for i in [Island::Disk, Island::Memory, Island::Cpu, Island::Network] {
                 v.push(check(island_name(i), c.bar.order.contains(&i), Do::Show(i)));
@@ -439,8 +457,18 @@ impl App {
         v.push(Item::Choice { label: "Style".into(), of: vec![style("Islands", BarStyle::Islands), style("Dock", BarStyle::Dock)] });
         let theme = |n: &str, t| (n.to_string(), c.look.theme == t, Do::Theme(t));
         v.push(Item::Choice { label: "Colours".into(), of: vec![theme("Plasma", Theme::Auto), theme("Dark", Theme::Dark), theme("Light", Theme::Light), theme("Custom…", Theme::Custom)] });
+        if islands {
+            v.push(Item::Lit { label: "Edge lights…".into(), act: Do::Go(Page::Lights) });
+        }
         v.push(check("Icons grow under the pointer", if islands { c.bar.magnify } else { c.dock.magnification }, Do::Magnify));
+        if islands && c.bar.magnify {
+            v.push(step("Magnified icons", pct(c.bar.magnified), Do::Magnified(-0.05), Do::Magnified(0.05)));
+        }
+        if islands {
+            v.push(check("Stack apps in two rows when they do not fit", c.bar.two_rows, Do::TwoRows));
+        }
         v.push(check("Keep windows clear of the bar", c.bar.reserve_space, Do::Reserve));
+        v.push(check("See open windows", c.bar.watch_windows, Do::WatchWindows));
         v.push(Item::Line);
         if self.screens().len() > 1 {
             v.push(row("Monitors…", Do::Monitors));
@@ -531,7 +559,24 @@ impl App {
         popup.wl_surface().commit();
         let zones = menu::layout(&items, size.0, &mut self.fonts);
         self.last_menu_at = Some((oi, at, serial));
-        self.menu = Some(Menu { popup, effect, items, zones, size, scale: o.scale, zoom: mz, pool: None, hover: None, opened: Instant::now(), configured: false, dirty: true, island, page });
+        self.menu = Some(Menu {
+            popup,
+            effect,
+            items,
+            zones,
+            size,
+            scale: o.scale,
+            zoom: mz,
+            pool: None,
+            hover: None,
+            opened: Instant::now(),
+            configured: false,
+            dirty: true,
+            still: None,
+            lit: Instant::now(),
+            island,
+            page,
+        });
         self.hover_to(None);
     }
 
@@ -590,16 +635,31 @@ impl App {
 
     pub fn draw_menu(&mut self) {
         let Some(m) = &mut self.menu else { return };
-        if !m.configured || !m.dirty {
+        let now = Instant::now();
+        let lit = m.items.iter().any(|i| matches!(i, Item::Lit { .. }));
+        let run = lit && !self.motion.reduced;
+        if !m.configured || !(m.dirty || run && now.duration_since(m.lit) >= crate::LIGHT) {
             return;
         }
         let k = m.scale as f32 * m.zoom;
         let (pw, ph) = ((m.size.0 * m.zoom).ceil() as u32 * m.scale as u32, (m.size.1 * m.zoom).ceil() as u32 * m.scale as u32);
-        let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
-        {
+        let pal = theme::readable(self.pal);
+        let still = m.still.take().filter(|s| !m.dirty && (s.width(), s.height()) == (pw.max(1), ph.max(1)));
+        let mut pm = if let Some(s) = still {
+            s
+        } else {
+            let Some(mut pm) = Pixmap::new(pw.max(1), ph.max(1)) else { return };
             let mut p = crate::paint::Painter { pm: &mut pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
-            menu::paint(&mut p, m, &theme::readable(self.pal), theme::trim(&self.cfg, 0.92));
+            menu::paint(&mut p, m, &pal, theme::trim(&self.cfg, 0.92));
+            pm
+        };
+        if lit {
+            m.still = run.then(|| pm.clone());
+            let phase = if run { now.duration_since(self.lit).as_secs_f32() * 0.18 } else { 0.0 };
+            let mut p = crate::paint::Painter { pm: &mut pm, k, fonts: &mut self.fonts, cache: &mut self.cache };
+            menu::paint_lit(&mut p, m, &pal, phase);
         }
+        m.lit = now;
         let pool = m.pool.get_or_insert_with(|| SlotPool::new((pw * ph * 4) as usize, &self.shm).expect("shared memory"));
         let Ok((buffer, canvas)) = pool.create_buffer(pw as i32, ph as i32, pw as i32 * 4, wl_shm::Format::Argb8888) else { return };
         for (d, s) in canvas.chunks_exact_mut(4).zip(pm.data().chunks_exact(4)) {
@@ -626,6 +686,12 @@ impl App {
         let _ = buffer.attach_to(surf);
         surf.commit();
         m.dirty = false;
+    }
+
+    /// How long until the light that runs in an open menu is due again.
+    pub fn menu_due(&self, now: Instant) -> Option<std::time::Duration> {
+        let m = self.menu.as_ref().filter(|m| m.configured && !self.motion.reduced && m.items.iter().any(|i| matches!(i, Item::Lit { .. })))?;
+        Some(crate::LIGHT.saturating_sub(now.duration_since(m.lit)))
     }
 
     /// The pointer over the menu: which row is lit, and a click on it.
@@ -740,12 +806,33 @@ impl App {
                 save(self);
             }
             Do::Size(Some(i), d) => {
-                let v = ((self.island_size(i) + d) * 20.0).round() / 20.0;
+                let v = ((self.island_height(i) + d) * 20.0).round() / 20.0;
                 if (v - 1.0).abs() < 1e-3 {
-                    self.cfg.bar.sizes.remove(i.key());
+                    self.cfg.bar.heights.remove(i.key());
                 } else {
-                    self.cfg.bar.sizes.insert(i.key().into(), v);
+                    self.cfg.bar.heights.insert(i.key().into(), v);
                 }
+                self.cfg.bar.sizes.remove(i.key());
+                save(self);
+            }
+            Do::Height(i, d) => {
+                let v = ((self.island_height(i) + d) * 20.0).round() / 20.0;
+                if (v - 1.0).abs() < 1e-3 {
+                    self.cfg.bar.heights.remove(i.key());
+                } else {
+                    self.cfg.bar.heights.insert(i.key().into(), v);
+                }
+                self.cfg.bar.sizes.remove(i.key());
+                save(self);
+            }
+            Do::Length(i, d) => {
+                let v = ((self.island_length(i) + d) * 20.0).round() / 20.0;
+                if (v - 1.0).abs() < 1e-3 {
+                    self.cfg.bar.lengths.remove(i.key());
+                } else {
+                    self.cfg.bar.lengths.insert(i.key().into(), v);
+                }
+                self.cfg.bar.sizes.remove(i.key());
                 save(self);
             }
             Do::Gap(d) => {
@@ -791,6 +878,14 @@ impl App {
                 self.cfg.look.scale = 1.0;
                 self.cfg.bar.gap = 8.0;
                 self.cfg.bar.sizes.clear();
+                self.cfg.bar.heights.clear();
+                self.cfg.bar.lengths.clear();
+                save(self);
+            }
+            Do::ResetIslands => {
+                self.cfg.bar.sizes.clear();
+                self.cfg.bar.heights.clear();
+                self.cfg.bar.lengths.clear();
                 save(self);
             }
             Do::Show(i) => {
@@ -815,12 +910,33 @@ impl App {
                 }
                 save(self);
             }
+            Do::Magnified(d) => {
+                self.cfg.bar.magnified = ((self.cfg.bar.magnified + d) * 20.0).round() / 20.0;
+                save(self);
+            }
             Do::Reserve => {
                 self.cfg.bar.reserve_space = !self.cfg.bar.reserve_space;
                 save(self);
             }
+            Do::WatchWindows => {
+                self.cfg.bar.watch_windows = !self.cfg.bar.watch_windows;
+                save(self);
+                self.restart = true;
+            }
+            Do::TwoRows => {
+                self.cfg.bar.two_rows = !self.cfg.bar.two_rows;
+                save(self);
+            }
             Do::Theme(t) => {
                 self.cfg.look.theme = t;
+                save(self);
+            }
+            Do::EdgeLights(m) => {
+                self.cfg.look.edge_lights = m;
+                save(self);
+            }
+            Do::EdgeSpeed(d) => {
+                self.cfg.look.edge_speed = ((self.cfg.look.edge_speed + d) * 4.0).round() / 4.0;
                 save(self);
             }
             Do::Colour(p) => plugs::pick_colour(self.tx.clone(), p, p.now(&self.cfg.look.colours, &self.pal).hex()),
@@ -883,6 +999,8 @@ impl App {
                 let i = Island::plugin(&id);
                 self.cfg.bar.order.retain(|x| *x != i);
                 self.cfg.bar.sizes.remove(i.key());
+                self.cfg.bar.heights.remove(i.key());
+                self.cfg.bar.lengths.remove(i.key());
                 self.cfg.bar.inside.retain(|k, at| *k != id && at != i.key());
                 save(self);
             }
