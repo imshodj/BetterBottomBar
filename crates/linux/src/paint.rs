@@ -5,10 +5,149 @@
 use crate::outline::Outline;
 use crate::trim::Trim;
 use bbb_core::color::Color;
+use bbb_core::config::Rgb;
 use bbb_core::{rect, Rect};
 use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use std::collections::HashMap;
 use tiny_skia::{FillRule, GradientStop, LinearGradient, Mask, Paint, PathBuilder, Pixmap, Point, Shader, Stroke, Transform};
+
+/// Smooth noise, 0 – 1, the same for the same place and time.
+fn noise(x: f32, y: f32) -> f32 {
+    let h = |x: i32, y: i32| {
+        let n = (x.wrapping_mul(374761393).wrapping_add(y.wrapping_mul(668265263))) as u32;
+        let n = (n ^ (n >> 13)).wrapping_mul(1274126177);
+        ((n ^ (n >> 16)) & 0xffff) as f32 / 65535.0
+    };
+    let (x0, y0) = (x.floor(), y.floor());
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (fx, fy) = (s(x - x0), s(y - y0));
+    let (i, j) = (x0 as i32, y0 as i32);
+    let m = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    m(m(h(i, j), h(i + 1, j), fx), m(h(i, j + 1), h(i + 1, j + 1), fx), fy)
+}
+
+fn heat_color(v: u8) -> Color {
+    let t = v as f32 / 255.0;
+    if t < 0.33 {
+        Color { r: t * 3.0, g: 0.0, b: 0.0, a: 1.0 }
+    } else if t < 0.66 {
+        Color { r: 1.0, g: (t - 0.33) * 3.0, b: 0.0, a: 1.0 }
+    } else {
+        Color { r: 1.0, g: 1.0, b: (t - 0.66) * 3.0, a: 1.0 }
+    }
+}
+
+/// One step of Fire 2012: cool, rise, and spark at the start of the strip.
+pub fn step_fire(heat: &mut [u8], speed: f32, seed: u32) {
+    if heat.len() < 4 {
+        return;
+    }
+    let cool = (3.0 + 6.0 * speed.clamp(0.25, 3.0)) as u8;
+    for (i, h) in heat.iter_mut().enumerate() {
+        let n = seed.wrapping_add(i as u32).wrapping_mul(1274126177);
+        *h = h.saturating_sub(((n >> 24) as u8 % cool).max(1));
+    }
+    for i in (2..heat.len()).rev() {
+        heat[i] = ((heat[i - 1] as u16 + heat[i - 2] as u16 + heat[i - 2] as u16) / 3) as u8;
+    }
+    let spark = seed.wrapping_mul(668265263).wrapping_add(heat[0] as u32);
+    if spark % 5 != 0 {
+        let at = (spark as usize) % 3;
+        heat[at] = heat[at].saturating_add(160 + (spark % 80) as u8);
+    }
+}
+
+fn bounce(phase: f32) -> (f32, f32) {
+    let x = phase.rem_euclid(2.0);
+    if x < 1.0 { (x, 1.0) } else { (2.0 - x, -1.0) }
+}
+
+fn band(along: f32, head: f32, width: f32) -> f32 {
+    let d = (along - head).rem_euclid(1.0);
+    let d = d.min(1.0 - d);
+    (1.0 - d / width).clamp(0.0, 1.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rim_tone(
+    mode: Rgb,
+    along: f32,
+    drift: f32,
+    slot: i32,
+    slots: i32,
+    phase: f32,
+    tick: i32,
+    rest: Color,
+    lit: Color,
+    heat: &[u8],
+    spark: &dyn Fn(i32, i32) -> f32,
+    hue: &dyn Fn(f32) -> Color,
+) -> Color {
+    let (head, dir) = bounce(phase);
+    let trail = |width: f32| {
+        let behind = ((head - along) * dir).rem_euclid(1.0);
+        if behind < width { 1.0 - behind / width } else { 0.0 }
+    };
+    match mode {
+        Rgb::Flow => hue(drift + phase),
+        Rgb::Rainbow => hue(along + phase),
+        Rgb::Gradient => {
+            let t = 0.5 + 0.5 * ((along + phase) * std::f32::consts::TAU).sin();
+            rest.mix(lit, t)
+        }
+        Rgb::Chase => {
+            let glow = (1.0 - (drift - phase).rem_euclid(1.0) * 6.0).clamp(0.0, 1.0);
+            rest.mix(hue(phase + drift * 0.15), glow)
+        }
+        Rgb::Theater => {
+            if (slot + tick).rem_euclid(3) == 0 { lit } else { rest.alpha(0.2) }
+        }
+        Rgb::Scanner => rest.mix(lit, trail(0.28).max(band(along, head, 0.03))),
+        Rgb::Meteor => {
+            let h = phase.rem_euclid(1.0);
+            let behind = (h - along).rem_euclid(1.0);
+            let fade = if behind < 0.4 { (1.0 - behind / 0.4) * (0.45 + 0.55 * spark(slot, tick / 3)) } else { 0.0 };
+            rest.mix(lit, fade)
+        }
+        Rgb::Comet => {
+            let h = phase.rem_euclid(1.0);
+            let behind = (h - along).rem_euclid(1.0);
+            let fade = if behind < 0.32 { (1.0 - behind / 0.32).powf(1.6) } else { 0.0 };
+            rest.mix(Color::WHITE.mix(lit, 0.4), fade)
+        }
+        Rgb::Sinelon => {
+            let wave = ((along - phase) * std::f32::consts::TAU).sin().max(0.0).powf(4.0);
+            rest.mix(lit, wave)
+        }
+        Rgb::Pulse => {
+            let glow = band(along, phase.rem_euclid(1.0), 0.16);
+            rest.mix(lit.mix(Color::WHITE, 0.35), glow * glow)
+        }
+        Rgb::Ripple => {
+            let wave = ((along * 3.0 - phase * 2.0) * std::f32::consts::TAU).sin();
+            let glow = wave.max(0.0).powf(2.0) * (1.0 - (phase.rem_euclid(1.0) * 0.3));
+            rest.mix(lit, glow)
+        }
+        Rgb::Bpm => {
+            // Timed pulses on the outline. This does not listen to sound.
+            let beat = (0.5 + 0.5 * (phase * std::f32::consts::TAU * 2.0).sin()).powf(3.0);
+            let stripe = 0.5 + 0.5 * ((along * 4.0 - phase) * std::f32::consts::TAU).sin();
+            rest.mix(hue(phase * 0.2 + along), beat * stripe)
+        }
+        Rgb::Sparkle => {
+            if spark(slot, tick) > 0.86 { Color::WHITE.mix(hue(spark(slot, tick) + phase), 0.45) } else { rest.alpha(0.55) }
+        }
+        Rgb::Fire => {
+            if heat.is_empty() {
+                rest
+            } else {
+                let i = (slot.max(0) as usize * heat.len() / slots.max(1) as usize).min(heat.len() - 1);
+                heat_color(heat[i])
+            }
+        }
+        _ => rest,
+    }
+}
 
 pub fn skia(c: Color) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba(c.r.clamp(0.0, 1.0), c.g.clamp(0.0, 1.0), c.b.clamp(0.0, 1.0), c.a.clamp(0.0, 1.0)).unwrap_or(tiny_skia::Color::TRANSPARENT)
@@ -186,6 +325,81 @@ impl<'a> Painter<'a> {
             p.shader = shader;
             p.anti_alias = true;
             self.pm.stroke_path(&path, &p, &Stroke { width: k.max(1.0), ..Default::default() }, Transform::identity(), None);
+        }
+    }
+
+    /// Colour that runs around an outline. The glass under it stays as it was cached.
+    /// `phase` is how far the lights have moved, in turns. `rest` is the edge colour, `lit` the accent.
+    /// `heat` is the Fire 2012 strip, empty for every other pattern.
+    pub fn edge_lights(&mut self, r: Rect, form: Outline, phase: f32, mode: Rgb, width: f32, rest: Color, lit: Color, heat: &[u8]) {
+        if mode == Rgb::Off || r.w <= 1.0 || r.h <= 1.0 {
+            return;
+        }
+        let k = self.k;
+        let pr = self.px(r);
+        let pts = form.scaled(k).polygon(pr, k);
+        if pts.len() < 2 {
+            return;
+        }
+        let mut len = vec![0.0f32];
+        for i in 0..pts.len() {
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            len.push(len[i] + (b.0 - a.0).hypot(b.1 - a.1));
+        }
+        let peri = *len.last().unwrap_or(&0.0);
+        if peri < 4.0 {
+            return;
+        }
+        // About a colour every few pixels, and never so many that a long island costs a frame.
+        let step = (peri / 56.0).max(4.0 * k).min(10.0 * k);
+        let stroke = Stroke { width: (width * k).max(1.0), line_cap: tiny_skia::LineCap::Round, ..Default::default() };
+        let at = |d: f32| {
+            let d = d.rem_euclid(peri);
+            let i = len.partition_point(|x| *x <= d).saturating_sub(1).min(pts.len() - 1);
+            let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+            let span = (len[i + 1] - len[i]).max(1e-3);
+            let t = ((d - len[i]) / span).clamp(0.0, 1.0);
+            (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
+        };
+        let hue = |turns: f32| Color::from_hsl(turns.rem_euclid(1.0) * 360.0, 0.85, 0.58);
+        let stroke_all = |pm: &mut Pixmap, c: Color| {
+            if let Some(path) = form.scaled(k).path(pr, k) {
+                pm.stroke_path(&path, &paint(c), &stroke, Transform::identity(), None);
+            }
+        };
+        // Patterns that paint the whole rim one colour.
+        let whole = match mode {
+            Rgb::Cycle => Some(hue(phase)),
+            Rgb::Breathe => {
+                let wave = 0.5 + 0.5 * (phase * std::f32::consts::TAU).sin();
+                Some(rest.mix(lit, wave))
+            }
+            _ => None,
+        };
+        if let Some(c) = whole {
+            stroke_all(self.pm, c);
+            return;
+        }
+        let spark = |slot: i32, tick: i32| noise(slot as f32 * 0.37 + tick as f32, r.x * 0.02 + tick as f32 * 0.11);
+        let tick = (phase * 14.0).floor() as i32;
+        let slots = (peri / step).ceil().max(1.0) as i32;
+        let mut d = 0.0;
+        let mut slot = 0i32;
+        while d < peri {
+            let e = (d + step).min(peri);
+            let (x0, y0) = at(d);
+            let (x1, y1) = at(e.min(peri - 0.01));
+            let along = d / peri;
+            let drift = (d + r.x * k) / peri;
+            let c = rim_tone(mode, along, drift, slot, slots, phase, tick, rest, lit, heat, &spark, &hue);
+            let mut pb = PathBuilder::new();
+            pb.move_to(x0, y0);
+            pb.line_to(x1, y1);
+            if let Some(path) = pb.finish() {
+                self.pm.stroke_path(&path, &paint(c), &stroke, Transform::identity(), None);
+            }
+            d = e;
+            slot += 1;
         }
     }
 

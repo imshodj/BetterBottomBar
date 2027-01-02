@@ -5,7 +5,7 @@ use crate::menu::{self, check, go, notes, row, step, wrap, Do, Item, Menu, Page}
 use crate::plugs;
 use crate::theme::{self, Part};
 use crate::{config_path, desk, motion_of, pins, sources, App, BarStyle};
-use bbb_core::config::{Colours, Form, Island, Theme, Trim};
+use bbb_core::config::{Colours, Form, Island, Rgb, Theme, Trim};
 use smithay_client_toolkit::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use smithay_client_toolkit::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
 use smithay_client_toolkit::shell::xdg::XdgPositioner;
@@ -210,6 +210,19 @@ impl App {
                 }
                 let frame = |n: &str, t| (n.to_string(), l.colours.trim == t, Do::Colours(Colours { trim: t, ..l.colours.clone() }, true));
                 v.push(Item::Choice { label: "Frame".into(), of: vec![frame("Thin line", Trim::Thin), frame("Moulding", Trim::Moulding)] });
+                let n = Rgb::ALL.iter().position(|m| *m == l.edge_lights).unwrap_or(0);
+                let prev = Rgb::ALL[(n + Rgb::ALL.len() - 1) % Rgb::ALL.len()];
+                let next = Rgb::ALL[(n + 1) % Rgb::ALL.len()];
+                v.push(Item::Step {
+                    label: "Edge lights".into(),
+                    value: l.edge_lights.name().into(),
+                    less: Do::EdgeLights(prev),
+                    more: Do::EdgeLights(next),
+                    arrows: true,
+                });
+                if l.edge_lights != Rgb::Off {
+                    v.push(step("Light speed", format!("{}%", (l.edge_speed * 100.0).round()), Do::EdgeSpeed(-0.25), Do::EdgeSpeed(0.25)));
+                }
                 v.push(step("Glass", format!("{}%", (l.tint * 100.0).round()), Do::Tint(-0.05), Do::Tint(0.05)));
                 v.push(Item::Line);
                 v.push(row("Bar settings…", Do::Settings(island)));
@@ -452,6 +465,7 @@ impl App {
             v.push(check("Stack apps in two rows when they do not fit", c.bar.two_rows, Do::TwoRows));
         }
         v.push(check("Keep windows clear of the bar", c.bar.reserve_space, Do::Reserve));
+        v.push(check("See open windows", c.bar.watch_windows, Do::WatchWindows));
         v.push(Item::Line);
         if self.screens().len() > 1 {
             v.push(row("Monitors…", Do::Monitors));
@@ -863,12 +877,25 @@ impl App {
                 self.cfg.bar.reserve_space = !self.cfg.bar.reserve_space;
                 save(self);
             }
+            Do::WatchWindows => {
+                self.cfg.bar.watch_windows = !self.cfg.bar.watch_windows;
+                save(self);
+                self.restart = true;
+            }
             Do::TwoRows => {
                 self.cfg.bar.two_rows = !self.cfg.bar.two_rows;
                 save(self);
             }
             Do::Theme(t) => {
                 self.cfg.look.theme = t;
+                save(self);
+            }
+            Do::EdgeLights(m) => {
+                self.cfg.look.edge_lights = m;
+                save(self);
+            }
+            Do::EdgeSpeed(d) => {
+                self.cfg.look.edge_speed = ((self.cfg.look.edge_speed + d) * 4.0).round() / 4.0;
                 save(self);
             }
             Do::Colour(p) => plugs::pick_colour(self.tx.clone(), p, p.now(&self.cfg.look.colours, &self.pal).hex()),

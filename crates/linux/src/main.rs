@@ -21,7 +21,7 @@ mod trim;
 
 use bar::{Act, Built, Draw, Spot, Task, View};
 use bbb_core::color::Palette;
-use bbb_core::config::{BarStyle, Config, Form, Island, Theme};
+use bbb_core::config::{BarStyle, Config, Form, Island, Rgb, Theme};
 use bbb_core::{rect, Rect};
 use bbb_motion::{Animated, Motion};
 use smithay_client_toolkit::{
@@ -96,6 +96,8 @@ pub struct App {
     cfg: Config,
     pal: Palette,
     motion: Motion,
+    /// When the edge lights started, so their phase does not jump.
+    lit: Instant,
     fonts: paint::Fonts,
     cache: paint::Cache,
     icons: desk::Icons,
@@ -122,6 +124,8 @@ pub struct App {
     scaling: Option<Scaling>,
     /// While an island is dragged sideways: which one, and the centres of the islands when the drag began.
     reorder: Option<(Island, Vec<(Island, f32)>)>,
+    /// Fire 2012 heat along each island, kept from one frame to the next.
+    heats: HashMap<Island, Vec<u8>>,
     enter_serial: u32,
     cursor_now: Option<Cursor>,
     dock_pointer: f32,
@@ -452,7 +456,10 @@ impl App {
     }
 
     fn moving(&self, now: Instant) -> bool {
-        self.anims.values().any(|a| !a.settled(now)) || self.widths.values().any(|a| !a.settled(now)) || (self.bounces() && !self.starting.is_empty())
+        self.anims.values().any(|a| !a.settled(now))
+            || self.widths.values().any(|a| !a.settled(now))
+            || (self.bounces() && !self.starting.is_empty())
+            || (self.cfg.bar.style == BarStyle::Islands && self.cfg.look.edge_lights != Rgb::Off && !self.motion.reduced)
     }
 
     fn bounces(&self) -> bool {
@@ -492,6 +499,16 @@ impl App {
         self.land(now);
         if self.cfg.bar.style == BarStyle::Islands {
             self.settle_app_rows();
+        }
+        if self.cfg.look.edge_lights == Rgb::Fire {
+            let speed = if self.motion.reduced { 0.0 } else { self.cfg.look.edge_speed };
+            let tick = now.duration_since(self.lit).as_millis() as u32;
+            for (n, i) in self.islands_shown().into_iter().enumerate() {
+                let heat = self.heats.entry(i).or_insert_with(|| vec![0; 48]);
+                if speed > 0.0 || heat.iter().all(|h| *h == 0) {
+                    paint::step_fire(heat, speed.max(0.25), tick.wrapping_add(n as u32 * 97));
+                }
+            }
         }
         // Anything still settling keeps its screen drawing until it has.
         for i in 0..self.outs.len() {
@@ -714,6 +731,16 @@ impl App {
                     bar::paint(&mut ip, b, (0.0, b.frame));
                 }
                 p.cover_at(&mut inner, r, form.scaled(sz));
+                if self.cfg.look.edge_lights != Rgb::Off {
+                    // One lap of the rainbow every few seconds; reduced motion holds the pattern still.
+                    let speed = if self.motion.reduced { 0.0 } else { self.cfg.look.edge_speed };
+                    let phase = now.duration_since(self.lit).as_secs_f32() * speed * 0.18;
+                    let mould = theme::trim(&self.cfg, sz).is_some();
+                    let (inset, wide) = if mould { (1.6 * sz, 2.4 * sz) } else { (0.4 * sz, 1.5 * sz) };
+                    let rim = rect(r.x + inset, r.y + inset, (r.w - 2.0 * inset).max(1.0), (r.h - 2.0 * inset).max(1.0));
+                    let heat = self.heats.get(id).map(Vec::as_slice).unwrap_or(&[]);
+                    p.edge_lights(rim, form.scaled(sz), phase + pl.x / 420.0, self.cfg.look.edge_lights, wide, pal.rim, pal.accent, heat);
+                }
                 let at = |q: Rect| rect(pl.x + q.x * sz, y + (q.y + b.frame) * sz, q.w * sz, q.h * sz);
                 for s in &b.spots {
                     spots.push(Spot { r: at(s.r), radius: s.radius * sz, ..s.clone() });
@@ -1397,7 +1424,7 @@ fn set_from_args(args: &[String]) -> bool {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let v = match a.as_str() {
-            "--scale" | "--style" | "--shape" | "--corners" | "--theme" | "--colour" | "--tile" | "--magnified" | "--gap" | "--size" | "--monitors" => it.next().cloned().unwrap_or_default(),
+            "--scale" | "--style" | "--shape" | "--corners" | "--theme" | "--colour" | "--tile" | "--magnified" | "--gap" | "--size" | "--monitors" | "--edge-lights" | "--edge-speed" => it.next().cloned().unwrap_or_default(),
             "--reset-sizes" => {
                 cfg.look.scale = 1.0;
                 cfg.bar.gap = 8.0;
@@ -1421,6 +1448,14 @@ fn set_from_args(args: &[String]) -> bool {
             }
             ("--monitors", v) if !v.is_empty() => cfg.bar.screens = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             ("--gap", v) => cfg.bar.gap = v.parse().unwrap_or(cfg.bar.gap),
+            ("--edge-lights", v) => match Rgb::ALL.iter().copied().find(|m| m.key() == v) {
+                Some(m) => cfg.look.edge_lights = m,
+                None => {
+                    eprintln!("betterbottombar: --edge-lights wants a pattern name, e.g. scanner, theater, fire, meteor (see --help)");
+                    continue;
+                }
+            },
+            ("--edge-speed", v) => cfg.look.edge_speed = v.parse().unwrap_or(cfg.look.edge_speed),
             ("--theme", "plasma") => cfg.look.theme = Theme::Auto,
             ("--theme", "dark") => cfg.look.theme = Theme::Dark,
             ("--theme", "light") => cfg.look.theme = Theme::Light,
@@ -1572,7 +1607,7 @@ fn install(on: bool) {
     }
     // KWin lets a program see the open windows and take their pictures only if its entry says so.
     let entry = format!(
-        "[Desktop Entry]\nType=Application\nName=BetterBottomBar\nComment=A bar of glass islands with plugins\nExec={}\nIcon=view-app-grid-symbolic\nX-KDE-autostart-phase=2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\nX-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2\nCategories=Utility;\n",
+        "[Desktop Entry]\nType=Application\nName=BetterBottomBar\nComment=A bar of glass islands with plugins\nExec={}\nIcon=view-app-grid-symbolic\nX-KDE-autostart-phase=2\nX-KDE-Wayland-Interfaces=org_kde_plasma_window_management\nCategories=Utility;\n",
         bin.display()
     );
     let _ = std::fs::create_dir_all(entry_path.parent().unwrap());
@@ -1684,8 +1719,12 @@ fn main() {
     if effects.is_none() {
         eprintln!("betterbottombar: no ext-background-effect, the glass will not be blurred");
     }
-    let wm = globals.bind::<wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window_management::OrgKdePlasmaWindowManagement, _, _>(&qh, 1..=16, tasks::Manager).ok();
-    if wm.is_none() {
+    let wm = if cfg.bar.watch_windows {
+        globals.bind::<wayland_protocols_plasma::plasma_window_management::client::org_kde_plasma_window_management::OrgKdePlasmaWindowManagement, _, _>(&qh, 1..=16, tasks::Manager).ok()
+    } else {
+        None
+    };
+    if cfg.bar.watch_windows && wm.is_none() {
         eprintln!("betterbottombar: no Plasma window management, the bar will show pinned apps only");
     }
     let cursor = CursorShapeManager::bind(&globals, &qh).ok();
@@ -1718,6 +1757,7 @@ fn main() {
         cfg,
         pal,
         motion,
+        lit: Instant::now(),
         name: user_name(),
         windows: tasks::Windows { manager: wm, ..Default::default() },
         stats: Default::default(),
@@ -1735,6 +1775,7 @@ fn main() {
         resizing: None,
         scaling: None,
         reorder: None,
+        heats: HashMap::new(),
         enter_serial: 0,
         cursor_now: None,
         dock_pointer: 0.0,

@@ -54,9 +54,15 @@ pub enum Do {
     /// How large island icons grow under the pointer, by a step.
     Magnified(f32),
     Reserve,
+    /// See open windows. Off unless asked.
+    WatchWindows,
     /// Stack apps into two rows when they do not fit in one.
     TwoRows,
     Theme(Theme),
+    /// Lights that run around each island's edge.
+    EdgeLights(bbb_core::config::Rgb),
+    /// How fast those lights move, by a step.
+    EdgeSpeed(f32),
     /// Asks for a colour of the custom theme.
     Colour(Part),
     /// All four at once; `true` if they were put together by hand.

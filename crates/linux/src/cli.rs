@@ -22,6 +22,10 @@ These change the settings; a bar that runs follows at once:
   --theme nord           plasma, dark, light, custom, or a ready one: guild-hall nord dracula
                          catppuccin gruvbox tokyo-night rose-pine solarized-light
   --colour text=#ffffff  a colour of the custom theme: bubble text accent edge
+  --edge-lights flow     lights around each island: off, flow, chase, cycle,
+                         rainbow, breathe, sparkle, gradient, pulse, theater,
+                         scanner, meteor, comet, sinelon, ripple, bpm, fire
+  --edge-speed 1.25      how fast those lights move, 0.25 – 3
   --monitors DP-1,DP-3   only on these (or: all)
   --reset-sizes          scale 1, gap 8, every island its usual size
   --tile 56              dock icons at rest (or drag the separator)

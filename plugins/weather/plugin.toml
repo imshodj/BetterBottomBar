@@ -1,19 +1,26 @@
 id = "weather"
 name = "Weather"
-version = "1.0.0"
+version = "1.1.0"
 api = 1
 author = "BetterBottomBar"
-description = "The weather in a town of your choice, with the next days on a right click. From Open-Meteo, no account needed."
+description = "The weather from an address you set. Nothing is fetched until that address is filled in."
 icon = "weather-partly-cloudy"
 
 [permissions]
-network = ["geocoding-api.open-meteo.com", "api.open-meteo.com"]
+network = ["setting:url"]
+
+[[settings]]
+key = "url"
+label = "Weather address"
+type = "url"
+https = true
+help = "Only this address is contacted. Leave it empty and the plugin stays quiet."
 
 [[settings]]
 key = "town"
 label = "Town"
 type = "text"
-help = "Which town's weather?"
+help = "Sent to the address you set, if that service uses it."
 
 [[settings]]
 key = "units"

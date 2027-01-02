@@ -27,6 +27,54 @@ choice!(
     Trim { Thin, Moulding }
 );
 choice!(Theme { Dark, Light, Auto, Custom });
+choice!(
+    /// Lights that run around each island's edge. Off leaves the theme's own edge colour.
+    Rgb { Off, Flow, Chase, Cycle, Rainbow, Breathe, Sparkle, Gradient, Pulse, Theater, Scanner, Meteor, Comet, Sinelon, Ripple, Bpm, Fire }
+);
+impl Rgb {
+    pub fn name(self) -> &'static str {
+        match self {
+            Rgb::Off => "Off",
+            Rgb::Flow => "Flow",
+            Rgb::Chase => "Chase",
+            Rgb::Cycle => "Cycle",
+            Rgb::Rainbow => "Rainbow",
+            Rgb::Breathe => "Breathe",
+            Rgb::Sparkle => "Sparkle",
+            Rgb::Gradient => "Gradient",
+            Rgb::Pulse => "Pulse",
+            Rgb::Theater => "Theater",
+            Rgb::Scanner => "Larson",
+            Rgb::Meteor => "Meteor",
+            Rgb::Comet => "Comet",
+            Rgb::Sinelon => "Sinelon",
+            Rgb::Ripple => "Ripple",
+            Rgb::Bpm => "BPM",
+            Rgb::Fire => "Fire 2012",
+        }
+    }
+    pub fn key(self) -> &'static str {
+        match self {
+            Rgb::Off => "off",
+            Rgb::Flow => "flow",
+            Rgb::Chase => "chase",
+            Rgb::Cycle => "cycle",
+            Rgb::Rainbow => "rainbow",
+            Rgb::Breathe => "breathe",
+            Rgb::Sparkle => "sparkle",
+            Rgb::Gradient => "gradient",
+            Rgb::Pulse => "pulse",
+            Rgb::Theater => "theater",
+            Rgb::Scanner => "scanner",
+            Rgb::Meteor => "meteor",
+            Rgb::Comet => "comet",
+            Rgb::Sinelon => "sinelon",
+            Rgb::Ripple => "ripple",
+            Rgb::Bpm => "bpm",
+            Rgb::Fire => "fire",
+        }
+    }
+}
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
@@ -174,6 +222,10 @@ pub struct Look {
     pub speed: MotionSpeed,
     /// Everything on the bar at once, 0.5 – 2.5, on top of `general.size`.
     pub scale: f32,
+    /// Colour running around each island's edge. Off unless asked.
+    pub edge_lights: Rgb,
+    /// How fast those lights move, 0.25 – 3. The usual is 1.
+    pub edge_speed: f32,
     /// Those of `Theme::Custom`, and the last ones put together by hand, to come back to.
     pub colours: Colours,
     pub mine: Colours,
@@ -225,6 +277,8 @@ pub struct Bar {
     pub icons: BTreeMap<String, String>,
     /// Plugins drawn inside another island instead of one of their own: the plugin's id and the island's name.
     pub inside: BTreeMap<String, String>,
+    /// See open windows, their titles and which one is in front. Off unless asked.
+    pub watch_windows: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -244,6 +298,8 @@ impl Default for Look {
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
             scale: 1.0,
+            edge_lights: Rgb::Off,
+            edge_speed: 1.0,
             colours: Colours::default(),
             mine: Colours::default(),
         }
@@ -272,6 +328,7 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             inside: BTreeMap::new(),
+            watch_windows: false,
         }
     }
 }
@@ -331,6 +388,7 @@ impl Config {
             self.bar.lengths.entry(k).or_insert(v);
         }
         self.look.scale = if self.look.scale.is_finite() { self.look.scale.clamp(0.5, 2.5) } else { 1.0 };
+        self.look.edge_speed = if self.look.edge_speed.is_finite() { self.look.edge_speed.clamp(0.25, 3.0) } else { 1.0 };
         self.dock.tile = self.dock.tile.clamp(24, 128);
         self.dock.magnified = self.dock.magnified.clamp(24, 160);
     }
@@ -391,6 +449,10 @@ mod tests {
         assert_eq!((c.bar.shape, c.bar.gap, c.bar.two_rows, c.bar.magnified), (Form::Pill, 3.0, true, 2.0));
         assert!(!Config::default().bar.two_rows);
         assert_eq!(Config::default().bar.magnified, 1.24);
+        let c = Config::parse("[look]\nedge_lights = \"flow\"\nedge_speed = 9.0\n");
+        assert_eq!((c.look.edge_lights, c.look.edge_speed), (Rgb::Flow, 3.0));
+        assert_eq!(Config::parse("[look]\nedge_lights = \"sparkle\"\n").look.edge_lights, Rgb::Sparkle);
+        assert_eq!(Config::default().look.edge_lights, Rgb::Off);
     }
     #[test]
     fn a_theme_of_ones_own() {
